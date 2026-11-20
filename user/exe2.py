@@ -1,0 +1,752 @@
+import os
+import sys
+import time
+import signal
+import subprocess
+from datetime import datetime
+from enum import Enum
+
+import cv2
+import requests
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionClient
+from nav2_msgs.action import NavigateToPose
+from std_msgs.msg import String
+from geometry_msgs.msg import PoseWithCovarianceStamped
+from pinky_interfaces.srv import SetLed
+
+import tf2_ros
+
+from PyQt6.QtWidgets import (
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout,
+    QPushButton, QLabel, QTextEdit
+)
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject, QThread
+from PyQt6.QtGui import QFont, QTextCursor, QImage, QPixmap
+
+
+class PatrolState(Enum):
+    IDLE = 1
+    PATROL = 2
+    ALERT = 3
+    RETURNING = 4  # 홈(ID 66) 복귀 중 상태 추가
+
+
+class GuiEmitter(QObject):
+    log_signal = pyqtSignal(str)
+    hazard_log_signal = pyqtSignal(str)  # 우측 하단 위험물/로테이션 전용 로그 시그널
+    status_signal = pyqtSignal(str, str)  # 상태 라벨 업데이트 시그널
+
+
+class VideoStreamThread(QThread):
+    """라즈베리파이 HTTP MJPEG 스트림 수신 및 다중 규격 ArUco 마커 인식 스레드"""
+    frame_received = pyqtSignal(QImage)
+    log_message = pyqtSignal(str)
+    marker_detected = pyqtSignal(str, int)  # (규격, 마커 ID) 전달용 시그널
+
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+        self.running = False
+        self.last_detected_time = {}
+
+        # 자주 쓰이는 모든 ArUco 딕셔너리 등록
+        self.dict_list = [
+            ("4x4", cv2.aruco.DICT_4X4_250),
+            ("5x5", cv2.aruco.DICT_5X5_250),
+            ("6x6", cv2.aruco.DICT_6X6_250),
+            ("ORIG", cv2.aruco.DICT_ARUCO_ORIGINAL),
+        ]
+
+        self.detectors = []
+        self.use_new_api = hasattr(cv2.aruco, 'ArucoDetector')
+
+        for name, dict_id in self.dict_list:
+            aruco_dict = cv2.aruco.getPredefinedDictionary(dict_id)
+            if self.use_new_api:
+                params = cv2.aruco.DetectorParameters()
+                detector = cv2.aruco.ArucoDetector(aruco_dict, params)
+                self.detectors.append((name, detector))
+            else:
+                params = cv2.aruco.DetectorParameters_create()
+                self.detectors.append((name, (aruco_dict, params)))
+
+    def detect_aruco(self, frame):
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        now = time.time()
+
+        for dict_name, detector_obj in self.detectors:
+            if self.use_new_api:
+                corners, ids, _ = detector_obj.detectMarkers(gray)
+            else:
+                aruco_dict, params = detector_obj
+                corners, ids, _ = cv2.aruco.detectMarkers(gray, aruco_dict, parameters=params)
+
+            if ids is not None and len(ids) > 0:
+                cv2.aruco.drawDetectedMarkers(frame, corners, ids)
+
+                for i, marker_id in enumerate(ids.flatten()):
+                    m_id = int(marker_id)
+                    pts = corners[i].reshape((4, 2))
+                    top_left = (int(pts[0][0]), int(pts[0][1]))
+
+                    # 마커 ID별 색상 구분 (66: 파랑/하늘, 42: 빨강, 기타: 초록)
+                    if m_id == 66:
+                        color = (255, 200, 0)
+                        label_text = f"[{dict_name}] ID: 66 (HOME)"
+                    elif m_id == 42:
+                        color = (0, 0, 255)
+                        label_text = f"[{dict_name}] ID: 42 (HAZARD!)"
+                    else:
+                        color = (0, 255, 0)
+                        label_text = f"[{dict_name}] ID: {m_id}"
+
+                    cv2.putText(
+                        frame,
+                        label_text,
+                        (top_left[0], max(top_left[1] - 10, 15)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        color,
+                        2
+                    )
+
+                    key = f"{dict_name}_{m_id}"
+                    if key not in self.last_detected_time or (now - self.last_detected_time[key]) > 3.0:
+                        self.last_detected_time[key] = now
+                        self.log_message.emit(f"🎯 ArUco 인식됨 -> 규격: {dict_name}, ID: {m_id}")
+                        self.marker_detected.emit(dict_name, m_id)
+
+        return frame
+
+    def run(self):
+        self.running = True
+        time.sleep(1.5)
+        bytes_data = b''
+
+        while self.running:
+            try:
+                stream = requests.get(self.url, stream=True, timeout=3.0)
+                for chunk in stream.iter_content(chunk_size=1024):
+                    if not self.running:
+                        break
+                    bytes_data += chunk
+                    start = bytes_data.find(b'\xff\xd8')
+                    end = bytes_data.find(b'\xff\xd9')
+                    if start != -1 and end != -1:
+                        jpg = bytes_data[start:end + 2]
+                        bytes_data = bytes_data[end + 2:]
+                        frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                        if frame is not None:
+                            frame = self.detect_aruco(frame)
+
+                            rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                            h, w, ch = rgb_image.shape
+                            qt_image = QImage(
+                                rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888
+                            ).copy()
+                            self.frame_received.emit(qt_image)
+            except Exception:
+                if self.running:
+                    time.sleep(1.0)
+
+    def stop(self):
+        self.running = False
+        self.wait(1000)
+
+
+class PatrolTaskManager(Node):
+    def __init__(self, emitter):
+        super().__init__('patrol_task_manager')
+        self.emitter = emitter
+        self.state = PatrolState.IDLE
+        self.toggle = False
+        self.goal_handle = None
+        self.nav_view_process = None
+
+        # 홈(ID 66) 좌표 및 현재 위치 추적 변수
+        self.default_home_pose = (0.16512, 0.12211, 0.0, 1.0)  # ID 66 미인식 시 예비 좌표
+        self.home_pose = None  # (x, y, z_orient, w_orient)
+        self.current_robot_pose = None
+
+        # 로테이션 및 위험물(ID 42) 카운트 관리 변수
+        self.rotation_count = 1
+        self.hazard_count_in_rotation = 0
+        self.total_hazard_count = 0
+        self.last_hazard_time = 0.0
+
+        self.waypoints = [
+            (0.12027, 0.48958),
+            (0.46586, 0.17803),
+            (1.01143, 0.56825),
+            (1.02187, 1.44805),
+            (0.93204, 2.32778),
+            (1.17705, 2.42820),
+            (2.42820, 2.42820),
+            (0.72560, 3.23053),
+            (0.90894, 3.36347),
+        ]
+        self.current_wp_idx = 0
+
+        self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self.led_client = self.create_client(SetLed, '/set_led')
+
+        # 현재 로봇 좌표 수신용 (AMCL Pose 및 TF2)
+        self.amcl_sub = self.create_subscription(
+            PoseWithCovarianceStamped,
+            '/amcl_pose',
+            self.amcl_pose_callback,
+            10
+        )
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+
+        # 라즈베리파이 원격 제어용 퍼블리셔
+        self.lcd_pub = self.create_publisher(String, '/lcd_cmd', 10)
+        self.bringup_pub = self.create_publisher(String, '/bringup_cmd', 10)
+        self.nav_pub = self.create_publisher(String, '/nav_cmd', 10)
+        self.cam_pub = self.create_publisher(String, '/cam_cmd', 10)
+
+        self.timer = self.create_timer(0.25, self.control_loop)
+        self.emit_log('시스템 초기화 완료 (현재 상태: IDLE)')
+
+    def amcl_pose_callback(self, msg):
+        p = msg.pose.pose.position
+        o = msg.pose.pose.orientation
+        self.current_robot_pose = (p.x, p.y, o.z, o.w)
+
+    def get_latest_robot_pose(self):
+        """TF2(map -> base_link) 우선 조회 후 실패 시 /amcl_pose 반환"""
+        try:
+            trans = self.tf_buffer.lookup_transform('map', 'base_link', rclpy.time.Time())
+            t = trans.transform.translation
+            r = trans.transform.rotation
+            return (t.x, t.y, r.z, r.w)
+        except Exception:
+            return self.current_robot_pose
+
+    def on_aruco_detected(self, dict_name, marker_id):
+        """ArUco 마커 ID에 따른 특수 이벤트 처리 (66: 홈 등록, 42: 위험물 카운트)"""
+        if marker_id == 66:
+            pose = self.get_latest_robot_pose()
+            if pose is not None:
+                is_first = (self.home_pose is None)
+                self.home_pose = pose
+                if is_first:
+                    self.emit_log(f'🏠 ArUco ID 66 인식! 현재 위치를 홈(출발지)으로 등록: ({pose[0]:.3f}, {pose[1]:.3f})')
+                    self.emit_hazard_log(f'🏠 [홈 등록] ID 66 기준 출발지 좌표 설정 완료 ({pose[0]:.2f}, {pose[1]:.2f})')
+            else:
+                self.emit_log('⚠️ ArUco ID 66 인식되었으나 로봇 위치(Nav2/AMCL)를 아직 수신하지 못했습니다.')
+
+        elif marker_id == 42:
+            now = time.time()
+            # 같은 마커가 연속 프레임에서 중복 카운트되는 것을 방지 (5초 쿨타임)
+            if now - self.last_hazard_time > 5.0:
+                self.last_hazard_time = now
+                self.hazard_count_in_rotation += 1
+                self.total_hazard_count += 1
+                msg = (
+                    f'⚠️ 위험물 발견! (ID: 42) | '
+                    f'현재 {self.rotation_count}회차 로테이션 누적: {self.hazard_count_in_rotation}건 '
+                    f'(전체 총 {self.total_hazard_count}건)'
+                )
+                self.emit_log(msg)
+                self.emit_hazard_log(msg)
+
+    def emit_log(self, message):
+        now = datetime.now().strftime('%H:%M:%S.%f')[:-3]
+        formatted_msg = f'[{now}] {message}'
+        self.get_logger().info(message)
+        self.emitter.log_signal.emit(formatted_msg)
+
+    def emit_hazard_log(self, message):
+        now = datetime.now().strftime('%H:%M:%S')
+        formatted_msg = f'[{now}] {message}'
+        self.emitter.hazard_log_signal.emit(formatted_msg)
+
+    def start_camera(self):
+        msg = String()
+        msg.data = 'on'
+        self.cam_pub.publish(msg)
+        self.emit_log('📷 라즈베리파이 카메라 실행 명령 전송 (/cam_cmd: on)')
+
+    def stop_camera(self):
+        msg = String()
+        msg.data = 'off'
+        self.cam_pub.publish(msg)
+        self.emit_log('📴 라즈베리파이 카메라 종료 명령 전송 (/cam_cmd: off)')
+
+    def start_nav_view(self):
+        if self.nav_view_process is None or self.nav_view_process.poll() is not None:
+            try:
+                env = os.environ.copy()
+                env['QT_QPA_PLATFORM_PLUGIN_PATH'] = '/usr/lib/x86_64-linux-gnu/qt5/plugins'
+
+                cmd = 'ros2 launch pinky_navigation nav2_view.launch.xml'
+                self.nav_view_process = subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    executable='/bin/bash',
+                    env=env,
+                    preexec_fn=os.setsid
+                )
+                self.emit_log('🖥️ PC Nav2 View (RViz2) 실행됨')
+            except Exception as e:
+                self.emit_log(f'⚠️ Nav2 View 실행 실패: {e}')
+
+    def stop_nav_view(self):
+        if self.nav_view_process is not None and self.nav_view_process.poll() is None:
+            try:
+                os.killpg(os.getpgid(self.nav_view_process.pid), signal.SIGINT)
+                self.nav_view_process = None
+                self.emit_log('❎ PC Nav2 View (RViz2) 종료됨')
+            except Exception as e:
+                self.emit_log(f'⚠️ Nav2 View 종료 실패: {e}')
+
+    def start_navigation(self):
+        msg = String()
+        msg.data = 'on'
+        self.nav_pub.publish(msg)
+        self.emit_log('🗺️ 라즈베리파이 Navigation 실행 명령 전송 (/nav_cmd: on)')
+
+    def stop_navigation(self):
+        msg = String()
+        msg.data = 'off'
+        self.nav_pub.publish(msg)
+        self.emit_log('🛑 라즈베리파이 Navigation 종료 명령 전송 (/nav_cmd: off)')
+
+    def start_bringup(self):
+        msg = String()
+        msg.data = 'on'
+        self.bringup_pub.publish(msg)
+        self.emit_log('🚀 라즈베리파이 Bringup + LED Server 실행 명령 전송')
+
+    def stop_bringup(self):
+        msg = String()
+        msg.data = 'off'
+        self.bringup_pub.publish(msg)
+        self.emit_log('🔌 라즈베리파이 Bringup + LED Server 종료 명령 전송')
+
+    def start_lcd_script(self):
+        msg = String()
+        msg.data = 'on'
+        self.lcd_pub.publish(msg)
+        self.emit_log('라즈베리파이 LCD 실행 명령 전송 (/lcd_cmd: on)')
+
+    def stop_lcd_script(self):
+        msg = String()
+        msg.data = 'off'
+        self.lcd_pub.publish(msg)
+        self.emit_log('라즈베리파이 LCD 종료 명령 전송 (/lcd_cmd: off)')
+
+    def set_led(self, pixels, r, g, b):
+        if not self.led_client.service_is_ready():
+            return
+        req = SetLed.Request()
+        req.command = 'set_pixel'
+        req.pixels = pixels
+        req.r, req.g, req.b = r, g, b
+        self.led_client.call_async(req)
+
+    def handle_event(self, event):
+        all_pixels = [0, 1, 2, 3, 4, 5, 6, 7]
+
+        if event == 'start' and self.state == PatrolState.IDLE:
+            # 순찰 시작 시 현재 위치가 있고 아직 ID 66이 미등록이면 시작 위치를 임시 기록
+            if self.home_pose is None:
+                current = self.get_latest_robot_pose()
+                if current is not None:
+                    self.home_pose = current
+                    self.emit_log(f'📍 초기 출발 위치 임시 저장: ({current[0]:.3f}, {current[1]:.3f}) (ID 66 인식 시 갱신됨)')
+
+            self.state = PatrolState.PATROL
+            self.set_led(all_pixels, 0, 0, 255)
+            self.emit_log(f'▶ 순찰 모드 시작 (PATROL - {self.rotation_count}회차 로테이션)')
+            self.emit_hazard_log(f'▶ {self.rotation_count}회차 순찰 로테이션 시작')
+            self.emitter.status_signal.emit('순찰 중 (PATROL)', '#2980b9')
+            self.send_next_waypoint()
+
+        elif event == 'intruder_detected' and self.state != PatrolState.ALERT:
+            self.state = PatrolState.ALERT
+            self.emit_log('🚨 비상 상황 발생! 경광등 점멸 및 LCD 가동 (ALERT)')
+            self.emitter.status_signal.emit('🚨 비상 경광등 + LCD 가동', '#c0392b')
+            if self.goal_handle is not None:
+                self.goal_handle.cancel_goal_async()
+                self.emit_log('진행 중인 주행 목표(Nav2) 취소 요청됨')
+            self.start_lcd_script()
+
+        elif event == 'clear' and self.state == PatrolState.ALERT:
+            self.state = PatrolState.PATROL
+            self.stop_lcd_script()
+            self.set_led(all_pixels, 0, 0, 255)
+            self.emit_log('✅ 비상 상황 해제. 순찰을 재개합니다.')
+            self.emitter.status_signal.emit('순찰 재개 (PATROL)', '#2980b9')
+            self.send_next_waypoint()
+
+        elif event == 'stop':
+            if self.state == PatrolState.IDLE:
+                return
+            self.stop_lcd_script()
+            if self.goal_handle is not None:
+                self.goal_handle.cancel_goal_async()
+
+            # 즉시 정지하지 않고 홈(ID 66 좌표)으로 복귀 시작
+            self.state = PatrolState.RETURNING
+            self.set_led(all_pixels, 255, 165, 0)  # 복귀 중 주황색 LED
+            self.emit_log('🏠 순찰 정지 요청됨 -> 홈(ID 66) 좌표로 복귀 후 종료합니다.')
+            self.emitter.status_signal.emit('🏠 홈(ID 66) 복귀 중...', '#d35400')
+            self.send_home_goal()
+
+    def send_home_goal(self):
+        """등록된 ID 66 홈 좌표로 복귀 명령 전송"""
+        if not self.nav_client.wait_for_server(timeout_sec=1.0):
+            self.emit_log('⚠️ Nav2 서버 미연결 상태 - 즉시 대기(IDLE) 상태로 전환합니다.')
+            self.finish_stop_at_home()
+            return
+
+        target_pose = self.home_pose if self.home_pose is not None else self.default_home_pose
+        x, y, oz, ow = target_pose
+
+        goal_msg = NavigateToPose.Goal()
+        goal_msg.pose.header.frame_id = 'map'
+        goal_msg.pose.header.stamp = self.get_clock().now().to_msg()
+        goal_msg.pose.pose.position.x = float(x)
+        goal_msg.pose.pose.position.y = float(y)
+        goal_msg.pose.pose.orientation.z = float(oz)
+        goal_msg.pose.pose.orientation.w = float(ow)
+
+        self.emit_log(f'🏠 홈 좌표 ({x:.3f}, {y:.3f})로 복귀 주행 시작')
+        send_goal_future = self.nav_client.send_goal_async(goal_msg)
+        send_goal_future.add_done_callback(self.goal_response_callback)
+
+    def finish_stop_at_home(self):
+        """홈 도착 후 최종 순찰 종료 처리"""
+        all_pixels = [0, 1, 2, 3, 4, 5, 6, 7]
+        self.state = PatrolState.IDLE
+        self.set_led(all_pixels, 0, 255, 0)
+        self.emit_log('⏹ 홈(ID 66) 도착 완료! 순찰이 완전히 종료되었습니다. (IDLE)')
+        self.emit_hazard_log('🏠 홈(ID 66) 복귀 완료 및 순찰 종료')
+        self.emitter.status_signal.emit('대기 중 (IDLE)', '#2c3e50')
+
+    def send_next_waypoint(self):
+        if self.state != PatrolState.PATROL:
+            return
+        if not self.nav_client.wait_for_server(timeout_sec=1.0):
+            self.emit_log('⚠️ Nav2 서버 미연결 상태 (이동 명령 건너뜀)')
+            return
+
+        x, y = self.waypoints[self.current_wp_idx]
+        goal_msg = NavigateToPose.Goal()
+        goal_msg.pose.header.frame_id = 'map'
+        goal_msg.pose.header.stamp = self.get_clock().now().to_msg()
+        goal_msg.pose.pose.position.x = float(x)
+        goal_msg.pose.pose.position.y = float(y)
+        goal_msg.pose.pose.orientation.w = 1.0
+
+        self.emit_log(f'웨이포인트 [{self.current_wp_idx}] ({x}, {y})로 이동 시작')
+        send_goal_future = self.nav_client.send_goal_async(goal_msg)
+        send_goal_future.add_done_callback(self.goal_response_callback)
+
+    def goal_response_callback(self, future):
+        self.goal_handle = future.result()
+        if self.goal_handle.accepted:
+            result_future = self.goal_handle.get_result_async()
+            result_future.add_done_callback(self.get_result_callback)
+        else:
+            self.emit_log('⚠️ 이동 요청이 거부되었습니다.')
+            if self.state == PatrolState.RETURNING:
+                self.finish_stop_at_home()
+
+    def get_result_callback(self, future):
+        # 1. 홈(ID 66) 복귀 중이었던 경우 도착 시 최종 종료
+        if self.state == PatrolState.RETURNING:
+            self.finish_stop_at_home()
+            return
+
+        # 2. 일반 순찰 중이었던 경우
+        if self.state == PatrolState.PATROL:
+            self.emit_log(f'웨이포인트 [{self.current_wp_idx}] 도착 완료!')
+
+            # 마지막 웨이포인트까지 완료 시 로테이션 1바퀴 완료 처리
+            if self.current_wp_idx == len(self.waypoints) - 1:
+                rot_msg = (
+                    f'🔄 순찰 로테이션 {self.rotation_count}회차 완료! '
+                    f'(이번 바퀴 위험물 발견: {self.hazard_count_in_rotation}건)'
+                )
+                self.emit_log(rot_msg)
+                self.emit_hazard_log(rot_msg)
+
+                # 다음 로테이션 준비
+                self.rotation_count += 1
+                self.hazard_count_in_rotation = 0
+                self.emit_hazard_log(f'▶ {self.rotation_count}회차 순찰 로테이션 시작')
+
+            self.current_wp_idx = (self.current_wp_idx + 1) % len(self.waypoints)
+            self.send_next_waypoint()
+
+    def control_loop(self):
+        if self.state == PatrolState.ALERT:
+            left_pixels = [0, 1, 2, 3]
+            right_pixels = [4, 5, 6, 7]
+
+            if self.toggle:
+                self.set_led(left_pixels, 255, 0, 0)
+                self.set_led(right_pixels, 0, 0, 255)
+            else:
+                self.set_led(left_pixels, 0, 0, 255)
+                self.set_led(right_pixels, 255, 0, 0)
+            self.toggle = not self.toggle
+
+
+class PatrolDashboard(QWidget):
+    def __init__(self, task_manager, emitter):
+        super().__init__()
+        self.task_manager = task_manager
+        self.video_thread = None
+        self.stream_url = 'http://192.168.14.80:5000/video_feed'
+        self.init_ui()
+
+        emitter.log_signal.connect(self.append_log)
+        emitter.hazard_log_signal.connect(self.append_hazard_log)
+        emitter.status_signal.connect(self.update_status_label)
+
+        self.ros_timer = QTimer(self)
+        self.ros_timer.timeout.connect(self.spin_ros)
+        self.ros_timer.start(30)
+
+    def spin_ros(self):
+        rclpy.spin_once(self.task_manager, timeout_sec=0)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+    def init_ui(self):
+        self.setWindowTitle('순찰 로봇 통합 제어기 + ArUco 인식 (ESC: 종료)')
+        self.resize(980, 740)
+
+        main_layout = QHBoxLayout()
+        left_panel = QVBoxLayout()
+        left_panel.setSpacing(10)
+
+        # 1. 상단 상태 표시 라벨
+        self.status_label = QLabel('현재 상태: 대기 중 (IDLE)')
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.status_label.setFont(QFont('Arial', 14, QFont.Weight.Bold))
+        self.status_label.setStyleSheet(
+            "background-color: #2c3e50; color: white; padding: 15px; border-radius: 8px;"
+        )
+        left_panel.addWidget(self.status_label)
+
+        # 2. 로봇 Bringup + LED Server 원격 제어 버튼
+        bringup_layout = QHBoxLayout()
+        btn_bringup_on = QPushButton('🚀 로봇 Bringup 켜기')
+        btn_bringup_on.setStyleSheet("background-color: #8e44ad; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_bringup_on.clicked.connect(self.task_manager.start_bringup)
+        bringup_layout.addWidget(btn_bringup_on)
+
+        btn_bringup_off = QPushButton('🔌 로봇 Bringup 끄기')
+        btn_bringup_off.setStyleSheet("background-color: #34495e; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_bringup_off.clicked.connect(self.task_manager.stop_bringup)
+        bringup_layout.addWidget(btn_bringup_off)
+        left_panel.addLayout(bringup_layout)
+
+        # 3. 라즈베리파이 Navigation (Nav2) 원격 제어 버튼
+        nav_layout = QHBoxLayout()
+        btn_nav_on = QPushButton('🗺️ Navigation 켜기')
+        btn_nav_on.setStyleSheet("background-color: #16a085; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_nav_on.clicked.connect(self.task_manager.start_navigation)
+        nav_layout.addWidget(btn_nav_on)
+
+        btn_nav_off = QPushButton('🛑 Navigation 끄기')
+        btn_nav_off.setStyleSheet("background-color: #2c3e50; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_nav_off.clicked.connect(self.task_manager.stop_navigation)
+        nav_layout.addWidget(btn_nav_off)
+        left_panel.addLayout(nav_layout)
+
+        # 4. PC Nav2 View (RViz2) 로컬 제어 버튼
+        view_layout = QHBoxLayout()
+        btn_view_on = QPushButton('🖥️ Nav2 View 켜기')
+        btn_view_on.setStyleSheet("background-color: #2980b9; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_view_on.clicked.connect(self.task_manager.start_nav_view)
+        view_layout.addWidget(btn_view_on)
+
+        btn_view_off = QPushButton('❎ Nav2 View 끄기')
+        btn_view_off.setStyleSheet("background-color: #34495e; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_view_off.clicked.connect(self.task_manager.stop_nav_view)
+        view_layout.addWidget(btn_view_off)
+        left_panel.addLayout(view_layout)
+
+        # 5. 라즈베리파이 카메라 원격 제어 버튼
+        cam_layout = QHBoxLayout()
+        btn_cam_on = QPushButton('📷 카메라 + ArUco 켜기')
+        btn_cam_on.setStyleSheet("background-color: #d35400; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_cam_on.clicked.connect(self.on_cam_on_click)
+        cam_layout.addWidget(btn_cam_on)
+
+        btn_cam_off = QPushButton('📴 카메라 끄기')
+        btn_cam_off.setStyleSheet("background-color: #34495e; color: white; font-size: 13px; padding: 10px; font-weight: bold;")
+        btn_cam_off.clicked.connect(self.on_cam_off_click)
+        cam_layout.addWidget(btn_cam_off)
+        left_panel.addLayout(cam_layout)
+
+        # 6. 순찰 및 경광등 제어 버튼
+        btn_start = QPushButton('▶ 순찰 시작 (START)')
+        btn_start.setStyleSheet("background-color: #27ae60; color: white; font-size: 14px; padding: 11px; font-weight: bold;")
+        btn_start.clicked.connect(lambda: self.task_manager.handle_event('start'))
+        left_panel.addWidget(btn_start)
+
+        btn_alert = QPushButton('🚨 비상 상황 / 경광등 + LCD (ALERT)')
+        btn_alert.setStyleSheet("background-color: #e74c3c; color: white; font-size: 14px; padding: 11px; font-weight: bold;")
+        btn_alert.clicked.connect(lambda: self.task_manager.handle_event('intruder_detected'))
+        left_panel.addWidget(btn_alert)
+
+        btn_clear = QPushButton('✅ 상황 해제 / 순찰 재개 (CLEAR)')
+        btn_clear.setStyleSheet("background-color: #f39c12; color: white; font-size: 14px; padding: 11px; font-weight: bold;")
+        btn_clear.clicked.connect(lambda: self.task_manager.handle_event('clear'))
+        left_panel.addWidget(btn_clear)
+
+        btn_stop = QPushButton('🏠 홈 복귀 후 순찰 정지 (STOP)')
+        btn_stop.setStyleSheet("background-color: #7f8c8d; color: white; font-size: 14px; padding: 11px; font-weight: bold;")
+        btn_stop.clicked.connect(lambda: self.task_manager.handle_event('stop'))
+        left_panel.addWidget(btn_stop)
+
+        # 7. 실시간 시스템 로그 영역
+        log_header_layout = QHBoxLayout()
+        log_title = QLabel('📋 실시간 시스템 이벤트 로그')
+        log_title.setFont(QFont('Arial', 11, QFont.Weight.Bold))
+        log_header_layout.addWidget(log_title)
+
+        btn_clear_log = QPushButton('로그 지우기')
+        btn_clear_log.setFixedWidth(90)
+        btn_clear_log.clicked.connect(self.clear_log)
+        log_header_layout.addWidget(btn_clear_log)
+        left_panel.addLayout(log_header_layout)
+
+        self.log_box = QTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setFont(QFont('Consolas', 10))
+        self.log_box.setStyleSheet("background-color: #1e1e1e; color: #00ff66; padding: 8px; border-radius: 6px;")
+        left_panel.addWidget(self.log_box)
+
+        # 우측 패널: 실시간 카메라 영상 + 하단 위험물/로테이션 전용 로그
+        right_panel = QVBoxLayout()
+        right_panel.setSpacing(10)
+
+        cam_title = QLabel('📹 실시간 로봇 카메라 & ArUco 마커 인식')
+        cam_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cam_title.setFont(QFont('Arial', 12, QFont.Weight.Bold))
+        right_panel.addWidget(cam_title)
+
+        self.camera_label = QLabel('카메라 대기 중...\n[📷 카메라 + ArUco 켜기] 버튼을 눌러주세요.')
+        self.camera_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.camera_label.setFixedSize(480, 360)
+        self.camera_label.setStyleSheet("background-color: #111111; color: #aaaaaa; border: 2px solid #333333; border-radius: 8px;")
+        right_panel.addWidget(self.camera_label)
+
+        # 카메라 하단 빈 공간: 위험물(ID 42) 발견 및 순찰 로테이션 전용 로그
+        hazard_header_layout = QHBoxLayout()
+        hazard_title = QLabel('🚨 위험물 발견(ID 42) & 순찰 로테이션 기록')
+        hazard_title.setFont(QFont('Arial', 11, QFont.Weight.Bold))
+        hazard_title.setStyleSheet("color: #c0392b;")
+        hazard_header_layout.addWidget(hazard_title)
+
+        btn_clear_hazard = QPushButton('기록 지우기')
+        btn_clear_hazard.setFixedWidth(90)
+        btn_clear_hazard.clicked.connect(self.clear_hazard_log)
+        hazard_header_layout.addWidget(btn_clear_hazard)
+        right_panel.addLayout(hazard_header_layout)
+
+        self.hazard_log_box = QTextEdit()
+        self.hazard_log_box.setReadOnly(True)
+        self.hazard_log_box.setFont(QFont('Consolas', 10))
+        self.hazard_log_box.setStyleSheet(
+            "background-color: #1a1111; color: #ff6b6b; border: 1px solid #552222; padding: 8px; border-radius: 6px;"
+        )
+        self.hazard_log_box.setPlaceholderText("순찰 로테이션 현황 및 ID 42 위험물 발견 기록이 여기에 표시됩니다...")
+        right_panel.addWidget(self.hazard_log_box)
+
+        main_layout.addLayout(left_panel, 1)
+        main_layout.addLayout(right_panel, 1)
+        self.setLayout(main_layout)
+
+    def on_cam_on_click(self):
+        self.task_manager.start_camera()
+        self.camera_label.setText('카메라 연결 중...')
+        if self.video_thread is None or not self.video_thread.isRunning():
+            self.video_thread = VideoStreamThread(self.stream_url)
+            self.video_thread.frame_received.connect(self.update_camera_feed)
+            self.video_thread.log_message.connect(self.task_manager.emit_log)
+            self.video_thread.marker_detected.connect(self.task_manager.on_aruco_detected)
+            self.video_thread.start()
+
+    def on_cam_off_click(self):
+        if self.video_thread is not None and self.video_thread.isRunning():
+            self.video_thread.stop()
+            self.video_thread = None
+        self.task_manager.stop_camera()
+        self.camera_label.clear()
+        self.camera_label.setText('카메라 꺼짐')
+
+    def update_camera_feed(self, qt_image):
+        pixmap = QPixmap.fromImage(qt_image).scaled(
+            self.camera_label.width(),
+            self.camera_label.height(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation
+        )
+        self.camera_label.setPixmap(pixmap)
+
+    def update_status_label(self, status_text, color_hex):
+        self.status_label.setText(f'현재 상태: {status_text}')
+        self.status_label.setStyleSheet(f"background-color: {color_hex}; color: white; padding: 15px; border-radius: 8px;")
+
+    def append_log(self, text):
+        self.log_box.append(text)
+        self.log_box.moveCursor(QTextCursor.MoveOperation.End)
+
+    def clear_log(self):
+        self.log_box.clear()
+
+    def append_hazard_log(self, text):
+        self.hazard_log_box.append(text)
+        self.hazard_log_box.moveCursor(QTextCursor.MoveOperation.End)
+
+    def clear_hazard_log(self):
+        self.hazard_log_box.clear()
+
+    def closeEvent(self, event):
+        if self.video_thread is not None and self.video_thread.isRunning():
+            self.video_thread.stop()
+        super().closeEvent(event)
+
+
+def main():
+    rclpy.init()
+    emitter = GuiEmitter()
+    task_manager = PatrolTaskManager(emitter)
+
+    app = QApplication(sys.argv)
+    dashboard = PatrolDashboard(task_manager, emitter)
+    dashboard.show()
+
+    dashboard.append_log(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] 대시보드 UI 로드 완료 (ESC: 종료)")
+
+    try:
+        sys.exit(app.exec())
+    finally:
+        task_manager.stop_lcd_script()
+        task_manager.stop_camera()
+        task_manager.stop_nav_view()
+        task_manager.stop_navigation()
+        task_manager.stop_bringup()
+        task_manager.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
