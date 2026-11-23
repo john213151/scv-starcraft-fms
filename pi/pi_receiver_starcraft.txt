@@ -1,0 +1,56 @@
+
+💡 실행 시 확인사항
+실물로봇에서 할일.
+
+1
+bringup_robot.launch.xml 수정파일로 대체해주세요.
+
+2
+colcon build
+source install/setup.bash 입력해주세요.
+
+
+각 라즈베리파이에서 터미널로 실행할 때 아래처럼 ROBOT_NS 값만 다르게 지정해 주세요.
+• 1번 로봇: ROBOT_NS=scv_1 python3 파일이름.py
+• 2번 로봇: ROBOT_NS=scv_2 python3 파일이름.py
+• 3번 로봇: ROBOT_NS=scv_3 python3 파일이름.py
+
+
+
+
+---------------------------------------------------------------------------------------------
+
+
+• 패키지 빌드 및 환경 적용: 워크스페이스 폴더로 이동해 빌드 후 환경을 갱신합니다.
+	• colcon build
+	• source install/setup.bash
+• 수신 코드(pi_receiver_starcraft.py) 확인:
+	• start_bringup()과 start_nav() 실행 명령어에 namespace:={self.robot_ns}가 포함되어 있는지 확인합니다.
+	• main() 함수 첫 줄에 os.environ['ROS_DOMAIN_ID'] = '17'이 적용되어 있는지 확인합니다.
+
+
+
+🛠️ 1. 라즈베리파이 3대 공통 준비 (빌드 및 코드)
+
+• 패키지 빌드 및 환경 적용: 워크스페이스 폴더로 이동해 빌드 후 환경을 갱신합니다.
+	• colcon build
+	• source install/setup.bash
+• 수신 코드(pi_receiver_starcraft.py) 확인:
+	• start_bringup()과 start_nav() 실행 명령어에 namespace:={self.robot_ns}가 포함되어 있는지 확인합니다.
+	• main() 함수 첫 줄에 os.environ['ROS_DOMAIN_ID'] = '17'이 적용되어 있는지 확인합니다.
+
+🤖 2. 로봇별 터미널 실행 (라즈베리파이 1~3호기)
+
+각 라즈베리파이 터미널에서 아래처럼 ROBOT_NS 값만 다르게 지정해 실행합니다.
+• 1번 로봇: ROBOT_NS=scv_1 python3 pi_receiver_starcraft.py
+• 2번 로봇: ROBOT_NS=scv_2 python3 pi_receiver_starcraft.py
+• 3번 로봇: ROBOT_NS=scv_3 python3 pi_receiver_starcraft.py
+
+🖥️ 3. 관제 PC 실행 및 테스트 순서
+
+• 맵 파일 확인: 관제 GUI 파이썬 파일과 같은 경로에 project_map1.yaml, project_map1.pgm 파일이 있는지 확인합니다.
+• 관제 GUI 실행: 관제 PC 터미널에서 python3 관제파일이름.py를 실행합니다.
+• 동작 테스트:
+	1. [1. 전 부대 하드웨어 ON] 클릭 후 6~8초 대기합니다.
+	2. 미니맵에 지도와 로봇 3대의 위치가 정상적으로 표시되는지 확인합니다.
+	3. [▶ 2. 자동 채굴 & FMS 교통제어 시작]으로 주행시킨 뒤 [⏸ 전체 임무 일시정지]를 눌러 즉시 멈추는지 확인합니다.
