@@ -43,7 +43,7 @@ MINING_DURATION = 3.0      # 미네랄 1회 채굴 소요 시간 (초)
 MINERAL_PER_TRIP = 8       # 1회 왕복 채굴량 (스타크래프트 기준 8)
 ENEMY_ARUCO_ID = 42        # 적군 대체 인식용 ArUco 마커 ID
 
-def generate_auto_map_layout(yaml_path='project_map1.yaml'):
+def generate_auto_map_layout(yaml_path='project_map2.yaml'):
     default_cc = {'x': 0.5, 'y': -0.5, 'wait_x': 0.0, 'wait_y': -0.5}
     default_minerals = {
         'M1': {'name': '미네랄 1 (A구역)', 'x': -1.0, 'y':  0.5, 'remain': 40, 'max': 40},
@@ -65,7 +65,7 @@ def generate_auto_map_layout(yaml_path='project_map1.yaml'):
             data = yaml.safe_load(f)
         res = data.get('resolution', 0.05)
         origin = data.get('origin', [0.0, 0.0, 0.0])
-        img_file = data.get('image', 'project_map1.pgm')
+        img_file = data.get('image', 'project_map2.pgm')
         if not os.path.isabs(img_file):
             img_file = os.path.join(os.path.dirname(yaml_path), img_file)
 
@@ -747,7 +747,7 @@ class TacticalMiniMap(QWidget):
         self.map_pixmap = None
         self.resolution = 0.05
         self.origin = [-5.0, -5.0, 0.0]
-        self.load_map('project_map1.yaml')
+        self.load_map('project_map2.yaml')
         #self.load_map('pinky_map1.yaml')
 
         # 스타크래프트식 마우스 선택 및 이동 제어 변수
@@ -1014,7 +1014,7 @@ class StarCraftFMSWindow(QMainWindow):
 
         # 라즈베리파이 3대 카메라 스트림 URL 설정 (실제 고정 IP에 맞게 수정)
         self.cam_urls = {
-            'scv_1': 'http://192.168.14.80:5000/video_feed',
+            'scv_1': 'http://192.168.15.88:5000/video_feed',
             'scv_2': 'http://192.168.14.82:5000/video_feed',
             'scv_3': 'http://192.168.14.83:5000/video_feed',
         }

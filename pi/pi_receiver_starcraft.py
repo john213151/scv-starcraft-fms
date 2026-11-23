@@ -39,7 +39,7 @@ class PiReceiverNode(Node):
         self.cam_dir = '/home/pinky/camera_stream'
         self.cam_script = 'app.py'
         #self.map_path = '/home/pinky/pinky_map1.yaml'
-        self.map_path = '/home/pinky/project_map1.yaml'
+        self.map_path = '/home/pinky/project_map2.yaml'
 
         # 토픽 이름 앞의 '/'를 제거하여 네임스페이스가 자동 적용되도록 설정 (예: /scv_1/nav_cmd)
         self.lcd_sub = self.create_subscription(String, 'lcd_cmd', self.lcd_callback, 10)
