@@ -6,6 +6,25 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 
 
 
+1. 하위(개별 로봇) 레벨의 센서 융합
+
+라즈베리파이 쪽 코드(PiReceiverNode)에서 실행하는 pinky_navigation과 pinky_bringup 내부에서 기본 센서 융합이 일어납니다.
+• 라이다(/scan) + 바퀴 엔코더(Odometry) + IMU: 로봇이 현재 지도(project_map2.yaml) 위 어디에 있는지(amcl_pose) 정확히 알아내기 위해 라이다 거리 데이터와 바퀴 회전수를 융합하여 위치를 추정합니다.
+
+2. 상위(관제 시스템) 레벨의 비전 + 위치 센서 융합 (이 코드의 핵심!)
+
+관제 PC 쪽 코드(StarCraftFMSWindow, FMSController)에서 직접 구현하신 고급 하이브리드 센서 융합 로직이 매우 인상적입니다.
+• 카메라(비전) + 라이다 위치(amcl_pose)의 좌표계 융합 (report_enemy_sighting 함수):
+	1. 카메라(YOLOv8 + ArUco 마커): 영상 속 적군의 바운딩 박스 크기와 위치를 분석해 '로봇 기준 상대 거리(est_dist)와 각도(est_angle)'를 계산해 냅니다.
+	2. 라이다 기반 위치(amcl_pose): 라이다가 계산해 준 로봇 자신의 '지도 상의 절대 좌표(x, y)와 바라보는 방향(yaw)'을 가져옵니다.
+	3. 융합 결과: 이 두 센서 데이터를 삼각함수(spotter.x + rel_dist * math.cos(spotter.yaw + rel_angle))로 합쳐서, 카메라로 본 적군의 위치를 전체 지도(World) 좌표계 상의 정확한 위치(ex, ey)로 변환해 냅니다.
+• 비전(YOLOv8) + 마커(ArUco) 이중 백업 융합 (process_vision 함수):
+	• 딥러닝 객체 탐지(YOLOv8)로 적을 먼저 찾고, 만약 탐지에 실패하면 즉시 ArUco 마커(ID 42) 인식으로 전환해 인식률을 극대화했습니다.
+• 다중 로봇 간 센서 데이터 공유(협동 인지):
+	• scv_1의 카메라가 포착한 적 좌표를 중앙 관제(FMSController)를 통해 scv_2, scv_3의 Nav2 목표 좌표로 실시간 공유하여, 3대가 동시에 적을 120도 각도로 포위(COMBAT_COOP)하도록 융합 제어하고 있습니다.
+
+
+
 
 ## 📁 프로젝트 구조 (Directory Structure)
 
