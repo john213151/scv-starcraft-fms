@@ -7,9 +7,12 @@ import signal
 import subprocess
 import yaml
 import threading
+import random
 import urllib.request
 import numpy as np
 import cv2
+import mediapipe as mp
+
 
 import rclpy
 from rclpy.node import Node
@@ -22,7 +25,7 @@ from pinky_interfaces.srv import SetLed
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QGroupBox, QGridLayout, QTextEdit, QProgressBar
+    QPushButton, QLabel, QGroupBox, QGridLayout, QTextEdit, QProgressBar, QFileDialog
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QPointF
 from PyQt6.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QBrush, QFont
@@ -133,6 +136,9 @@ def generate_auto_map_layout(yaml_path='project_map2.yaml'):
 class VideoStreamThread(QThread):
     frame_signal = pyqtSignal(str, QImage)
     enemy_detected_signal = pyqtSignal(str, float, float)  # robot_ns, rel_dist, rel_angle
+    owner_detected_signal = pyqtSignal(str)          # [추가] 주인 발견 시그널
+    rps_hand_signal = pyqtSignal(str, str)           # [추가] 가위바위보 손 인식 시그널
+
 
     def __init__(self, robot_ns, stream_url, yolo_model=None):
         super().__init__()
@@ -140,12 +146,43 @@ class VideoStreamThread(QThread):
         self.stream_url = stream_url
         self.yolo_model = yolo_model
         self.running = False
+        self.is_pet_mode = False                     # [추가] 개별 펫 모드 플래그
+
+        # [추가] 주인 얼굴 인식용
+        self.face_cascade = cv2.CascadeClassifier(
+            cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
+        )
+        self.owner_face_hist = None
+        self.last_owner_greet = 0.0
+
+        # [추가] MediaPipe 손 모양 인식용
+        self.mp_hands = mp.solutions.hands.Hands(
+            max_num_hands=1, min_detection_confidence=0.7
+        )
+        self.rps_listening = False
 
         # ArUco 백업 디텍터
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco_params = cv2.aruco.DetectorParameters()
         self.aruco_detector = cv2.aruco.ArucoDetector(self.aruco_dict, self.aruco_params)
 
+    # [추가] 주인 얼굴 사진 등록 메서드
+    def set_owner_image(self, img_path):
+        img = cv2.imread(img_path)
+        if img is None:
+            return False
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        faces = self.face_cascade.detectMultiScale(gray, 1.1, 4)
+        if len(faces) == 0:
+            return False
+        x, y, w, h = faces[0]
+        roi = cv2.resize(img[y:y+h, x:x+w], (100, 100))
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [50, 60], [0, 180, 0, 256])
+        cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+        self.owner_face_hist = hist
+        return True
+    
     def run(self):
         self.running = True
         while self.running:
@@ -170,6 +207,10 @@ class VideoStreamThread(QThread):
                 time.sleep(1.0)
 
     def process_vision(self, frame):
+        # [추가] 펫 모드일 때는 펫 비전 로직으로 분기
+        if self.is_pet_mode:
+            return self.process_pet_vision(frame)
+       
         h, w, _ = frame.shape
         enemy_found = False
         bbox_cx, bbox_w = w / 2.0, 0.0
@@ -222,6 +263,52 @@ class VideoStreamThread(QThread):
         cv2.putText(frame, f"[{self.robot_ns.upper()}]", (8, 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 180), 2)
         return frame
+    
+    def process_pet_vision(self, frame):
+        # 1) 주인 얼굴 대조
+        if self.owner_face_hist is not None:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = self.face_cascade.detectMultiScale(gray, 1.2, 5)
+            for (x, y, w, h) in faces:
+                roi = cv2.resize(frame[y:y+h, x:x+w], (100, 100))
+                hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+                hist = cv2.calcHist([hsv], [0, 1], None, [50, 60], [0, 180, 0, 256])
+                cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+                score = cv2.compareHist(self.owner_face_hist, hist, cv2.HISTCMP_CORREL)
+                if score > 0.65:
+                    cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 215, 0), 2)
+                    cv2.putText(frame, f"OWNER ({score:.2f})", (x, max(15, y - 8)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 215, 0), 2)
+                    if time.time() - self.last_owner_greet > 10.0:
+                        self.last_owner_greet = time.time()
+                        self.owner_detected_signal.emit(self.robot_ns)
+
+        # 2) 가위바위보 손 모양 판별
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        res = self.mp_hands.process(rgb)
+        if res.multi_hand_landmarks:
+            lms = res.multi_hand_landmarks[0]
+            tips = [8, 12, 16, 20]
+            open_cnt = sum(1 for t in tips if lms.landmark[t].y < lms.landmark[t - 2].y)
+            hand_str = None
+            if open_cnt == 0:
+                hand_str = "ROCK"
+            elif open_cnt == 2:
+                hand_str = "SCISSORS"
+            elif open_cnt >= 4:
+                hand_str = "PAPER"
+
+            if hand_str:
+                cv2.putText(frame, f"HAND: {hand_str}", (10, 50),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+                if self.rps_listening:
+                    self.rps_listening = False
+                    self.rps_hand_signal.emit(self.robot_ns, hand_str)
+
+        cv2.putText(frame, f"[{self.robot_ns.upper()} - PET]", (8, 20),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 180, 255), 2)
+        return frame
+
 
     def stop(self):
         self.running = False
@@ -272,6 +359,8 @@ class SCVAgentNode(Node):
         self.cam_pub = self.create_publisher(String, 'cam_cmd', 10)
         self.buzzer_pub = self.create_publisher(String, 'buzzer_cmd', 10)
         self.hp_pub = self.create_publisher(Int32, 'hp_cmd', 10)
+        self.pet_cmd_pub = self.create_publisher(String, 'pet_cmd', 10)      
+        self.pet_lcd_pub = self.create_publisher(String, 'pet_lcd_img', 10)  
 
         self.pose_sub = self.create_subscription(
             PoseWithCovarianceStamped, pose_topic, self.pose_callback, 10
@@ -450,8 +539,9 @@ class FMSController:
         self.mission_running = True
         self.log("🚀 [FMS] SCV 전 부대 미네랄 자동 채굴 임무 개시!")
         for scv in self.agents:
-            if scv.state != "DEAD":
+            if scv.state not in ["DEAD", "PET_MODE"]:  # PET_MODE 제외
                 scv.state = "IDLE"
+
 
     def stop_mission(self):
         self.mission_running = False
@@ -576,7 +666,7 @@ class FMSController:
 
         # 2) 각 로봇별 충돌 회피(Dynamic Yield) 및 구역 진입 판단
         for scv in active_agents:
-            if scv.state in ["IDLE", "DEAD", "MINING"]:
+            if scv.state in ["IDLE", "DEAD", "MINING", "PET_MODE"]:  # PET_MODE 제외
                 scv.traffic_status = "FREE"
                 continue
 
@@ -645,7 +735,7 @@ class FMSController:
 
         # 3) 개별 SCV 상태 머신 실행
         for idx, scv in enumerate(active_agents):
-            if scv.state == "DEAD" or scv.traffic_status in ["YIELD", "ZONE_WAIT"]:
+            if scv.state in ["DEAD", "PET_MODE"] or scv.traffic_status in ["YIELD", "ZONE_WAIT"]:
                 continue
 
             # --- 협동 제압 모드 (120도 포위 대형 집결 후 근접 교전) ---
@@ -1064,7 +1154,31 @@ class StarCraftFMSWindow(QMainWindow):
         # --- 좌측: 전술 미니맵 + 중앙 FMS 명령 제어 ---
         left_panel = QVBoxLayout()
         self.minimap = TacticalMiniMap(self.fms)
-        left_panel.addWidget(self.minimap, stretch=3)
+        left_panel.addWidget(self.minimap, stretch=1)
+
+        # [추가] 개별 SCV 펫 모드 & 가위바위보 패널
+        pet_group = QGroupBox("🐶 개별 SCV 펫 모드 & 가위바위보")
+        pet_layout = QGridLayout(pet_group)
+
+        btn_pet_on = QPushButton("선택 SCV 펫 모드 ON")
+        btn_pet_on.setStyleSheet("background-color: #6a329f; color: white; font-weight: bold;")
+        btn_pet_on.clicked.connect(lambda: self.toggle_selected_pet_mode(True))
+        pet_layout.addWidget(btn_pet_on, 0, 0)
+
+        btn_pet_off = QPushButton("선택 SCV 펫 모드 OFF")
+        btn_pet_off.clicked.connect(lambda: self.toggle_selected_pet_mode(False))
+        pet_layout.addWidget(btn_pet_off, 0, 1)
+
+        btn_reg_owner = QPushButton("📸 주인 얼굴 사진 등록")
+        btn_reg_owner.clicked.connect(self.register_owner_dialog)
+        pet_layout.addWidget(btn_reg_owner, 1, 0)
+
+        btn_play_rps = QPushButton("✌️✊🖐️ 가위바위보 대결")
+        btn_play_rps.setStyleSheet("background-color: #d97706; color: white; font-weight: bold;")
+        btn_play_rps.clicked.connect(self.start_rps_game)
+        pet_layout.addWidget(btn_play_rps, 1, 1)
+
+        left_panel.addWidget(pet_group)
 
         # [추가] 부대 지정 전용 GUI 박스 (1~3번 부대)
         squad_group_box = QGroupBox("🎖️ 부대 지정 패널 (드래그 선택 후 Ctrl + 1~3 지정 / 숫자키 또는 클릭 호출)")
@@ -1292,6 +1406,8 @@ class StarCraftFMSWindow(QMainWindow):
             th = VideoStreamThread(ns, self.cam_urls[ns], self.yolo_model)
             th.frame_signal.connect(self.update_cam_frame)
             th.enemy_detected_signal.connect(self.fms.report_enemy_sighting)
+            th.owner_detected_signal.connect(self.on_owner_detected)        
+            th.rps_hand_signal.connect(self.on_rps_hand_detected)   
             th.start()
             self.cam_threads.append(th)
 
@@ -1404,6 +1520,91 @@ class StarCraftFMSWindow(QMainWindow):
 
         super().keyPressEvent(event)
 
+    def toggle_selected_pet_mode(self, enable):
+        targets = self.minimap.selected_scvs
+        if not targets:
+            self.append_log("⚠️ [펫 모드] 먼저 미니맵에서 SCV를 선택해주세요.")
+            return
+        for scv in targets:
+            scv.cancel_nav_goal()
+            scv.state = "PET_MODE" if enable else "IDLE"
+            msg = String()
+            msg.data = 'pet_on' if enable else 'pet_off'
+            scv.pet_cmd_pub.publish(msg)
+            for th in self.cam_threads:
+                if th.robot_ns == scv.robot_ns:
+                    th.is_pet_mode = enable
+        names = ", ".join([s.robot_ns.upper() for s in targets])
+        self.append_log(f"🐶 [펫 모드 {'ON' if enable else 'OFF'}] 대상: {names}")
+
+    def register_owner_dialog(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "주인 얼굴 사진 선택", "", "Images (*.png *.jpg *.jpeg)"
+        )
+        if not file_path:
+            return
+        ok = any(th.set_owner_image(file_path) for th in self.cam_threads)
+        if ok:
+            self.append_log("✅ [주인 등록 완료] 펫 모드 SCV가 주인을 알아봅니다!")
+        else:
+            self.append_log("❌ [주인 등록 실패] 사진에서 정면 얼굴을 찾지 못했습니다.")
+
+    def on_owner_detected(self, robot_ns):
+        scv = next((a for a in self.agents if a.robot_ns == robot_ns), None)
+        if scv and scv.state == "PET_MODE":
+            self.append_log(f"💛 [{robot_ns.upper()}] 주인 발견! 꼬리를 흔듭니다!")
+            msg = String()
+            msg.data = 'owner_found'
+            scv.pet_cmd_pub.publish(msg)
+
+    def start_rps_game(self):
+        pet_scvs = [s for s in self.minimap.selected_scvs if s.state == "PET_MODE"]
+        if not pet_scvs:
+            self.append_log("⚠️ [가위바위보] 펫 모드가 켜진 SCV를 선택해주세요.")
+            return
+        target = pet_scvs[0]
+        self.append_log(f"🎮 [{target.robot_ns.upper()}] 가위바위보! 2초 뒤 카메라에 손을 보여주세요!")
+        
+        lcd_msg = String()
+        lcd_msg.data = 'countdown'
+        target.pet_lcd_pub.publish(lcd_msg)
+        QTimer.singleShot(2000, lambda: self._enable_rps_capture(target.robot_ns))
+
+    def _enable_rps_capture(self, robot_ns):
+        for th in self.cam_threads:
+            if th.robot_ns == robot_ns:
+                th.rps_listening = True
+
+    def on_rps_hand_detected(self, robot_ns, user_hand):
+        scv = next((a for a in self.agents if a.robot_ns == robot_ns), None)
+        if not scv:
+            return
+        bot_hand = random.choice(["ROCK", "SCISSORS", "PAPER"])
+        
+        lcd_msg = String()
+        lcd_msg.data = bot_hand.lower()  # 'rock', 'scissors', 'paper'
+        scv.pet_lcd_pub.publish(lcd_msg)
+
+        if user_hand == bot_hand:
+            result, res_kr = "draw", "무승부"
+        elif (bot_hand == "ROCK" and user_hand == "SCISSORS") or \
+             (bot_hand == "SCISSORS" and user_hand == "PAPER") or \
+             (bot_hand == "PAPER" and user_hand == "ROCK"):
+            result, res_kr = "win", "파이 승리! 🎉"
+        else:
+            result, res_kr = "lose", "파이 패배 😢"
+
+        self.append_log(f"🎲 [{robot_ns.upper()}] 사람({user_hand}) vs 파이({bot_hand}) -> {res_kr}")
+
+        def send_reaction():
+            r_msg = String()
+            r_msg.data = f"rps_{result}"
+            scv.pet_cmd_pub.publish(r_msg)
+            l_msg = String()
+            l_msg.data = result
+            scv.pet_lcd_pub.publish(l_msg)
+
+        QTimer.singleShot(1200, send_reaction)
 
     def closeEvent(self, event):
         self.fms_timer.stop()

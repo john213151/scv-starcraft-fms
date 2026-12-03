@@ -7,7 +7,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String, Int32
 from pinky_interfaces.srv import SetLed
-from rclpy.executors import MultiThreadedExecutor
+from geometry_msgs.msg import Twist
 
 try:
     from pinkylib import Buzzer
@@ -23,6 +23,8 @@ class PiReceiverNode(Node):
         self.robot_ns = robot_ns
 
         self.lcd_process = None
+        self.pet_lcd_process = None          # [추가]
+        self.pet_lcd_script = 'pet_lcd.py'   # [추가]        
         self.bringup_process = None
         self.led_server_process = None
         self.nav_process = None
@@ -39,7 +41,7 @@ class PiReceiverNode(Node):
         self.cam_dir = '/home/pinky/camera_stream'
         self.cam_script = 'app.py'
         #self.map_path = '/home/pinky/pinky_map1.yaml'
-        self.map_path = '/home/pinky/project_map2.yaml'
+        self.map_path = '/home/pinky/project_map1.yaml'
 
         # 토픽 이름 앞의 '/'를 제거하여 네임스페이스가 자동 적용되도록 설정 (예: /scv_1/nav_cmd)
         self.lcd_sub = self.create_subscription(String, 'lcd_cmd', self.lcd_callback, 10)
@@ -47,6 +49,8 @@ class PiReceiverNode(Node):
         self.nav_sub = self.create_subscription(String, 'nav_cmd', self.nav_callback, 10)
         self.cam_sub = self.create_subscription(String, 'cam_cmd', self.cam_callback, 10)
         self.buzzer_sub = self.create_subscription(String, 'buzzer_cmd', self.buzzer_callback, 10)
+        self.cmd_vel_pub = self.create_publisher(Twist, 'cmd_vel', 10)                # [추가]
+        self.pet_sub = self.create_subscription(String, 'pet_cmd', self.pet_callback, 10)  # [추가]        
 
         # 스타크래프트 SCV 체력(HP 0~8) 및 피격 LED 제어용 토픽/서비스
         self.hp_sub = self.create_subscription(Int32, 'hp_cmd', self.hp_callback, 10)
@@ -284,16 +288,11 @@ class PiReceiverNode(Node):
     def start_bringup(self):
         if self.bringup_process is None or self.bringup_process.poll() is not None:
             try:
-                cmd_bringup = (
-                    f'source /opt/ros/jazzy/setup.bash; '
-                    f'source ~/pinky_ws/install/setup.bash 2>/dev/null || true; '
-                    f'ros2 launch pinky_bringup bringup_robot.launch.xml namespace:={self.robot_ns}'
-                )
+                cmd_bringup = f'ros2 launch pinky_bringup bringup_robot.launch.xml namespace:={self.robot_ns}'
                 self.bringup_process = subprocess.Popen(
                     cmd_bringup,
                     shell=True,
                     executable='/bin/bash',
-                    env=os.environ.copy(),
                     preexec_fn=os.setsid
                 )
                 self.get_logger().info(f'[{self.robot_ns}] pinky_bringup 실행됨!')
@@ -307,14 +306,11 @@ class PiReceiverNode(Node):
                     cmd_led,
                     shell=True,
                     executable='/bin/bash',
-                    env=os.environ.copy(),
                     preexec_fn=os.setsid
                 )
                 self.get_logger().info(f'[{self.robot_ns}] pinky_led led_server 실행됨!')
             except Exception as e:
                 self.get_logger().error(f'LED Server 실행 실패: {e}')
-
-
 
 
 
@@ -341,31 +337,25 @@ class PiReceiverNode(Node):
             self.start_nav()
         elif msg.data == 'off':
             self.stop_nav()
-            
+
     def start_nav(self):
         if self.nav_process is None or self.nav_process.poll() is not None:
             try:
                 cmd_nav = (
-                    f'source /opt/ros/jazzy/setup.bash; '
-                    f'source ~/pinky_ws/install/setup.bash 2>/dev/null || true; '
                     f'ros2 launch pinky_navigation bringup_launch.xml '
                     f'namespace:={self.robot_ns} '
-                    f'use_namespace:=True '
-                    f'map:={self.map_path} '
-                    f'use_composition:=False'
+                    f'map:={self.map_path}'
                 )
 
                 self.nav_process = subprocess.Popen(
                     cmd_nav,
                     shell=True,
                     executable='/bin/bash',
-                    env=os.environ.copy(),
                     preexec_fn=os.setsid
                 )
                 self.get_logger().info(f'[{self.robot_ns}] Navigation 실행됨! (맵: {self.map_path})')
             except Exception as e:
                 self.get_logger().error(f'Navigation 실행 실패: {e}')
-
 
 
 
@@ -380,6 +370,100 @@ class PiReceiverNode(Node):
             except Exception as e:
                 self.get_logger().error(f'Navigation 종료 실패: {e}')
 
+    # --- 펫 모드 제어 및 리액션 로직 ---
+    def stop_pet_lcd(self):
+        if self.pet_lcd_process is not None and self.pet_lcd_process.poll() is None:
+            try:
+                os.killpg(os.getpgid(self.pet_lcd_process.pid), signal.SIGTERM)
+                self.pet_lcd_process = None
+            except Exception:
+                pass
+
+    def pet_callback(self, msg):
+        cmd = msg.data.strip()
+        if cmd == 'pet_on':
+            self.stop_lcd()  # 기존 scv_play.py 종료
+            if self.pet_lcd_process is None or self.pet_lcd_process.poll() is not None:
+                env = os.environ.copy()
+                env['ROBOT_NS'] = self.robot_ns  # 현재 로봇 네임스페이스 명시적 전달
+                self.pet_lcd_process = subprocess.Popen(
+                    ['python3', self.pet_lcd_script],
+                    cwd=self.lcd_dir,
+                    env=env,
+                    preexec_fn=os.setsid
+                )
+            self.get_logger().info(f'[{self.robot_ns}] 🐶 펫 모드 ON (전용 LCD 실행)')
+
+
+        elif cmd == 'pet_off':
+            self.stop_pet_lcd()
+            self.start_lcd()  # 기존 scv_play.py 복귀
+            self.get_logger().info(f'[{self.robot_ns}] 🤖 펫 모드 OFF (FMS 복귀)')
+
+        elif cmd == 'owner_found':
+            threading.Thread(target=self.react_happy_wag, args=(2, [523, 659, 784]), daemon=True).start()
+
+        elif cmd == 'rps_win':
+            threading.Thread(target=self.react_happy_wag, args=(4, [523, 659, 784, 1046]), daemon=True).start()
+
+        elif cmd == 'rps_lose':
+            threading.Thread(target=self.react_rps_lose, daemon=True).start()
+
+        elif cmd == 'rps_draw':
+            self.set_all_leds(255, 200, 0)
+
+    def set_all_leds(self, r, g, b):
+        if self.led_client.service_is_ready():
+            req = SetLed.Request()
+            req.command = 'set_pixel'
+            req.pixels = list(range(8))
+            req.r, req.g, req.b = r, g, b
+            self.led_client.call_async(req)
+
+    def react_happy_wag(self, wag_count, melody_freqs):
+        """주인 인식 및 가위바위보 승리 시: LED 점멸 + 부저 멜로디 + 책상 위 꼬리 흔들기"""
+        self.set_all_leds(0, 255, 100)
+
+        if self.buzzer is not None and not self.siren_running:
+            with self.buzzer_lock:
+                try:
+                    for freq in melody_freqs:
+                        self.buzzer.set_buzzer_freq(freq)
+                        self.buzzer.set_buzzer_duty(60)
+                        time.sleep(0.09)
+                    self.buzzer.set_buzzer_duty(0)
+                except Exception:
+                    pass
+
+        twist = Twist()
+        for i in range(wag_count):
+            self.set_all_leds(0, 255, 100) if i % 2 == 0 else self.set_all_leds(255, 220, 0)
+            twist.angular.z = 2.4
+            self.cmd_vel_pub.publish(twist)
+            time.sleep(0.16)
+
+            twist.angular.z = -2.4
+            self.cmd_vel_pub.publish(twist)
+            time.sleep(0.16)
+
+        twist.angular.z = 0.0
+        self.cmd_vel_pub.publish(twist)
+        self.set_all_leds(0, 255, 0)
+
+    def react_rps_lose(self):
+        """가위바위보 패배 시: 빨간 LED + 아쉬운 하강 부저음"""
+        self.set_all_leds(255, 30, 30)
+        if self.buzzer is not None and not self.siren_running:
+            with self.buzzer_lock:
+                try:
+                    for freq in [440, 392, 349, 293]:
+                        self.buzzer.set_buzzer_freq(freq)
+                        self.buzzer.set_buzzer_duty(50)
+                        time.sleep(0.14)
+                    self.buzzer.set_buzzer_duty(0)
+                except Exception:
+                    pass
+
 
 
 def main(args=None):
@@ -387,14 +471,13 @@ def main(args=None):
     rclpy.init(args=args)
     robot_ns = os.environ.get('ROBOT_NS', 'scv_1').strip('/')
     node = PiReceiverNode(robot_ns)
-    executor = MultiThreadedExecutor()
-    executor.add_node(node)
     try:
-        executor.spin()
+        rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
         node.close_buzzer()
+        node.stop_pet_lcd()
         node.stop_lcd()
         node.stop_cam()
         node.stop_nav()
