@@ -1,0 +1,11 @@
+
+
+pip uninstall -y mediapipe
+pip install mediapipe==0.10.14
+
+이거 해야댐.
+
+pet_images/ 디렉토리에
+idle.png, countdown.png, rock.png, scissors.png, paper.png, win.png, lose.png, draw.png
+파일 이미지 찾아서 넣어줘야함.
+
