@@ -16,6 +16,11 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 
 
 
+
+https://github.com/user-attachments/assets/ee0dc04b-9ade-4f33-98b9-343da9163219
+
+
+
 1. 하위(개별 로봇) 레벨의 센서 융합
 
 라즈베리파이 쪽 코드(PiReceiverNode)에서 실행하는 pinky_navigation과 pinky_bringup 내부에서 기본 센서 융합이 일어납니다.
