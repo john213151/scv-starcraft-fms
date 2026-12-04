@@ -145,26 +145,37 @@ class VideoStreamThread(QThread):
     rps_hand_signal = pyqtSignal(str, str)           # [추가] 가위바위보 손 인식 시그널
 
 
-    def __init__(self, robot_ns, stream_url, yolo_model=None):
+    def __init__(self, agent, stream_url, yolo_model=None):
         super().__init__()
-        self.robot_ns = robot_ns
+        self.agent = agent
+        self.robot_ns = agent.robot_ns
         self.stream_url = stream_url
         self.yolo_model = yolo_model
         self.running = False
         self.is_pet_mode = False                     # [추가] 개별 펫 모드 플래그
 
+        self.latest_jpg = None                       # [추가] 최신 프레임 1장만 유지하는 버퍼
+        self.frame_lock = threading.Lock()
         # [추가] 주인 얼굴 인식용
         self.face_cascade = cv2.CascadeClassifier(
             cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
         )
         self.owner_face_hist = None
         self.last_owner_greet = 0.0
+        self.pet_frame_count = 0       # <--- 이 줄 추가
+        self.cached_owner_box = None   # <--- 이 줄 추가
 
-        # [추가] MediaPipe 손 모양 인식용
+        
+        # MediaPipe 손 모양 인식 모델 사전 로딩
         self.mp_hands = mp.solutions.hands.Hands(
-            max_num_hands=1, min_detection_confidence=0.7
+            max_num_hands=1, model_complexity=0, min_detection_confidence=0.7
         )
         self.rps_listening = False
+
+        # [추가] 일반 모드 AI 추론 최적화용 변수
+        self.vision_frame_count = 0
+        self.cached_detections = []
+
 
         # ArUco 백업 디텍터
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
@@ -188,131 +199,196 @@ class VideoStreamThread(QThread):
         self.owner_face_hist = hist
         return True
     
+    
+    def clear_owner_image(self):
+        self.owner_face_hist = None
+        self.cached_owner_box = None
+
+    
+    def _capture_loop(self):
+        while self.running:
+            if not self.agent.is_online:      # 로봇이 OFFLINE이면 접속 시도 안 함
+                time.sleep(1.0)
+                continue
+            try:
+                stream = urllib.request.urlopen(self.stream_url, timeout=2.0)
+                buf = b''
+                while self.running and self.agent.is_online:
+                    chunk = stream.read(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    end = buf.rfind(b'\xff\xd9')
+                    if end != -1:
+                        start = buf.rfind(b'\xff\xd8', 0, end)
+                        if start != -1:
+                            jpg = buf[start:end + 2]
+                            buf = buf[end + 2:]
+                            with self.frame_lock:
+                                self.latest_jpg = jpg
+                        else:
+                            buf = buf[end + 2:]
+                    elif len(buf) > 100000:
+                        buf = b''
+            except Exception:
+                time.sleep(2.0)
+
     def run(self):
         self.running = True
+        threading.Thread(target=self._capture_loop, daemon=True).start()
+
         while self.running:
-            try:
-                stream = urllib.request.urlopen(self.stream_url, timeout=3.0)
-                bytes_data = b''
-                while self.running:
-                    bytes_data += stream.read(4096)
-                    start = bytes_data.find(b'\xff\xd8')
-                    end = bytes_data.find(b'\xff\xd9')
-                    if start != -1 and end != -1 and end > start:
-                        jpg = bytes_data[start:end + 2]
-                        bytes_data = bytes_data[end + 2:]
-                        frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
-                        if frame is not None:
-                            processed = self.process_vision(frame)
-                            rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
-                            h, w, ch = rgb.shape
-                            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
-                            self.frame_signal.emit(self.robot_ns, qimg)
-            except Exception:
-                time.sleep(1.0)
+            jpg = None
+            with self.frame_lock:
+                if self.latest_jpg is not None:
+                    jpg = self.latest_jpg
+                    self.latest_jpg = None
+
+            if jpg is None:
+                time.sleep(0.01)
+                continue
+
+            frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                continue
+
+            processed = self.process_vision(frame)
+            rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
+            h, w, ch = rgb.shape
+            qimg = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888).copy()
+            self.frame_signal.emit(self.robot_ns, qimg)
+            time.sleep(0.025)
+
+
+
+
+
 
     def process_vision(self, frame):
-        # [추가] 펫 모드일 때는 펫 비전 로직으로 분기
         if self.is_pet_mode:
             return self.process_pet_vision(frame)
-       
+
+        self.vision_frame_count += 1
         h, w, _ = frame.shape
-        enemy_found = False
-        bbox_cx, bbox_w = w / 2.0, 0.0
 
-        # 1) YOLOv8 딥러닝 적군 객체 탐지 (person은 아군 표시, 나머지는 적군 탐지)
-        if self.yolo_model is not None:
-            results = self.yolo_model(frame, verbose=False, conf=0.55)
-            for r in results:
-                for box in r.boxes:
-                    cls_id = int(box.cls[0])
-                    cls_name = self.yolo_model.names[cls_id]
-                    if cls_name == 'person':
+        # 5프레임마다 1번만 무거운 YOLO 및 ArUco 연산 수행
+        if self.vision_frame_count % 5 == 0:
+            self.cached_detections.clear()
+            enemy_found = False
+            bbox_cx, bbox_w = w / 2.0, 0.0
+
+            # 1) YOLOv8 탐지 (imgsz=320으로 속도 3배 향상)
+            if self.yolo_model is not None:
+                results = self.yolo_model(frame, verbose=False, conf=0.55, imgsz=320)
+                for r in results:
+                    for box in r.boxes:
+                        cls_id = int(box.cls[0])
+                        cls_name = self.yolo_model.names[cls_id]
                         x1, y1, x2, y2 = map(int, box.xyxy[0])
-                        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-                        cv2.putText(frame, "ALLY (person)", (x1, max(15, y1 - 5)),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
-                    elif cls_name in ['enemy', 'zergling', 'sports ball', 'cup']:
-                        x1, y1, x2, y2 = map(int, box.xyxy[0])
-                        bbox_cx = (x1 + x2) / 2.0
-                        bbox_w = float(x2 - x1)
-                        enemy_found = True
-                        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                        cv2.putText(frame, f"ENEMY ({cls_name})", (x1, max(15, y1 - 5)),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-                        break
+                        if cls_name == 'person':
+                            self.cached_detections.append((x1, y1, x2, y2, "ALLY (person)", (0, 255, 0)))
+                        elif cls_name in ['enemy', 'zergling', 'sports ball', 'cup']:
+                            bbox_cx = (x1 + x2) / 2.0
+                            bbox_w = float(x2 - x1)
+                            enemy_found = True
+                            self.cached_detections.append((x1, y1, x2, y2, f"ENEMY ({cls_name})", (0, 0, 255)))
+                            break
 
+            # 2) YOLO 미탐지 시 ArUco 보조 탐지
+            if not enemy_found:
+                corners, ids, _ = self.aruco_detector.detectMarkers(frame)
+                if ids is not None:
+                    for i, marker_id in enumerate(ids.flatten()):
+                        if marker_id == ENEMY_ARUCO_ID:
+                            pts = corners[i][0]
+                            bbox_cx = float(np.mean(pts[:, 0]))
+                            bbox_w = float(np.max(pts[:, 0]) - np.min(pts[:, 0]))
+                            enemy_found = True
+                            x1, y1 = int(np.min(pts[:, 0])), int(np.min(pts[:, 1]))
+                            x2, y2 = int(np.max(pts[:, 0])), int(np.max(pts[:, 1]))
+                            self.cached_detections.append((x1, y1, x2, y2, "ENEMY (ID:42)", (0, 0, 255)))
+                            break
 
-        # 2) YOLO 미탐지 시 ArUco 마커(ID 42) 보조 탐지
-        if not enemy_found:
-            corners, ids, _ = self.aruco_detector.detectMarkers(frame)
-            if ids is not None:
-                for i, marker_id in enumerate(ids.flatten()):
-                    if marker_id == ENEMY_ARUCO_ID:
-                        pts = corners[i][0]
-                        bbox_cx = float(np.mean(pts[:, 0]))
-                        bbox_w = float(np.max(pts[:, 0]) - np.min(pts[:, 0]))
-                        enemy_found = True
-                        cv2.polylines(frame, [pts.astype(int)], True, (0, 0, 255), 2)
-                        cv2.putText(frame, "ENEMY (ID:42)", (int(pts[0][0]), int(pts[0][1]) - 5),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-                        break
+            if enemy_found and bbox_w > 10:
+                est_dist = max(0.35, min(2.5, 80.0 / bbox_w))
+                norm_err_x = (w / 2.0 - bbox_cx) / (w / 2.0)
+                est_angle = norm_err_x * 0.52
+                self.enemy_detected_signal.emit(self.robot_ns, est_dist, est_angle)
 
-        if enemy_found and bbox_w > 10:
-            # 단안 카메라 바운딩 박스 너비 기반 거리(m) 및 방위각(rad) 추정
-            est_dist = max(0.35, min(2.5, 80.0 / bbox_w))
-            norm_err_x = (w / 2.0 - bbox_cx) / (w / 2.0)
-            est_angle = norm_err_x * 0.52  # 약 +-30도 화각 기준
-            self.enemy_detected_signal.emit(self.robot_ns, est_dist, est_angle)
+        # 매 프레임마다 저장된 박스만 가볍게 그리기
+        for (x1, y1, x2, y2, label, color) in self.cached_detections:
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            cv2.putText(frame, label, (x1, max(15, y1 - 5)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
         cv2.putText(frame, f"[{self.robot_ns.upper()}]", (8, 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 180), 2)
         return frame
-    
+   
     def process_pet_vision(self, frame):
-        # 1) 주인 얼굴 대조
+        self.pet_frame_count += 1
+
+        # 1) 주인 얼굴 대조 (4프레임에 1번만 연산 & 해상도 축소로 속도 향상)
         if self.owner_face_hist is not None:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            faces = self.face_cascade.detectMultiScale(gray, 1.2, 5)
-            for (x, y, w, h) in faces:
-                roi = cv2.resize(frame[y:y+h, x:x+w], (100, 100))
-                hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-                hist = cv2.calcHist([hsv], [0, 1], None, [50, 60], [0, 180, 0, 256])
-                cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
-                score = cv2.compareHist(self.owner_face_hist, hist, cv2.HISTCMP_CORREL)
-                if score > 0.65:
-                    cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 215, 0), 2)
-                    cv2.putText(frame, f"OWNER ({score:.2f})", (x, max(15, y - 8)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 215, 0), 2)
-                    if time.time() - self.last_owner_greet > 10.0:
-                        self.last_owner_greet = time.time()
-                        self.owner_detected_signal.emit(self.robot_ns)
+            if self.pet_frame_count % 10 == 0:
+                self.cached_owner_box = None
+                h, w = frame.shape[:2]
+                scale = 320.0 / w
+                small_gray = cv2.cvtColor(
+                    cv2.resize(frame, (320, int(h * scale))), cv2.COLOR_BGR2GRAY
+                )
+                faces = self.face_cascade.detectMultiScale(
+                    small_gray, scaleFactor=1.2, minNeighbors=5, minSize=(30, 30)
+                )
+                for (sx, sy, sw, sh) in faces:
+                    x, y, fw, fh = int(sx / scale), int(sy / scale), int(sw / scale), int(sh / scale)
+                    roi = cv2.resize(frame[y:y+fh, x:x+fw], (100, 100))
+                    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+                    hist = cv2.calcHist([hsv], [0, 1], None, [50, 60], [0, 180, 0, 256])
+                    cv2.normalize(hist, hist, 0, 1, cv2.NORM_MINMAX)
+                    score = cv2.compareHist(self.owner_face_hist, hist, cv2.HISTCMP_CORREL)
+                    if score > 0.65:
+                        self.cached_owner_box = (x, y, fw, fh, score)
+                        if time.time() - self.last_owner_greet > 10.0:
+                            self.last_owner_greet = time.time()
+                            self.owner_detected_signal.emit(self.robot_ns)
+                        break
 
-        # 2) 가위바위보 손 모양 판별
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        res = self.mp_hands.process(rgb)
-        if res.multi_hand_landmarks:
-            lms = res.multi_hand_landmarks[0]
-            tips = [8, 12, 16, 20]
-            open_cnt = sum(1 for t in tips if lms.landmark[t].y < lms.landmark[t - 2].y)
-            hand_str = None
-            if open_cnt == 0:
-                hand_str = "ROCK"
-            elif open_cnt == 2:
-                hand_str = "SCISSORS"
-            elif open_cnt >= 4:
-                hand_str = "PAPER"
+            # 연산을 쉬는 프레임에서도 기존 얼굴 박스를 화면에 유지
+            if self.cached_owner_box is not None:
+                x, y, fw, fh, score = self.cached_owner_box
+                cv2.rectangle(frame, (x, y), (x + fw, y + fh), (255, 215, 0), 2)
+                cv2.putText(frame, f"OWNER ({score:.2f})", (x, max(15, y - 8)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 215, 0), 2)
 
-            if hand_str:
-                cv2.putText(frame, f"HAND: {hand_str}", (10, 50),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
-                if self.rps_listening:
+        
+        # 2) 가위바위보 손 모양 판별 (가위바위보 버튼을 눌렀을 때만 실행)
+        if self.rps_listening:
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            res = self.mp_hands.process(rgb)
+
+            if res.multi_hand_landmarks:
+                lms = res.multi_hand_landmarks[0]
+                tips = [8, 12, 16, 20]
+                open_cnt = sum(1 for t in tips if lms.landmark[t].y < lms.landmark[t - 2].y)
+                hand_str = None
+                if open_cnt == 0:
+                    hand_str = "ROCK"
+                elif open_cnt == 2:
+                    hand_str = "SCISSORS"
+                elif open_cnt >= 4:
+                    hand_str = "PAPER"
+
+                if hand_str:
+                    cv2.putText(frame, f"HAND: {hand_str}", (10, 50),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
                     self.rps_listening = False
                     self.rps_hand_signal.emit(self.robot_ns, hand_str)
 
         cv2.putText(frame, f"[{self.robot_ns.upper()} - PET]", (8, 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 180, 255), 2)
         return frame
+
 
 
     def stop(self):
@@ -386,24 +462,21 @@ class SCVAgentNode(Node):
         self.create_subscription(String, 'robot_description', self._relay_urdf, static_qos)
 
     def _relay_tf(self, msg, pub):
-        out = TFMessage()
         for t in msg.transforms:
-            nt = copy.deepcopy(t)
-            p = nt.header.frame_id.lstrip('/')
-            c = nt.child_frame_id.lstrip('/')
+            p = t.header.frame_id.lstrip('/')
+            c = t.child_frame_id.lstrip('/')
             if p and p != 'map' and not p.startswith(f"{self.robot_ns}/"):
-                nt.header.frame_id = f"{self.robot_ns}/{p}"
+                t.header.frame_id = f"{self.robot_ns}/{p}"
             if c and c != 'map' and not c.startswith(f"{self.robot_ns}/"):
-                nt.child_frame_id = f"{self.robot_ns}/{c}"
-            out.transforms.append(nt)
-        pub.publish(out)
+                t.child_frame_id = f"{self.robot_ns}/{c}"
+        pub.publish(msg)
 
     def _relay_scan(self, msg):
-        ns_scan = copy.deepcopy(msg)
-        fid = ns_scan.header.frame_id.lstrip('/')
+        fid = msg.header.frame_id.lstrip('/')
         if fid and not fid.startswith(f"{self.robot_ns}/"):
-            ns_scan.header.frame_id = f"{self.robot_ns}/{fid}"
-        self.rviz_scan_pub.publish(ns_scan)
+            msg.header.frame_id = f"{self.robot_ns}/{fid}"
+        self.rviz_scan_pub.publish(msg)
+
 
     def _relay_urdf(self, msg):
         urdf = msg.data
@@ -1220,10 +1293,14 @@ class StarCraftFMSWindow(QMainWindow):
         btn_reg_owner.clicked.connect(self.register_owner_dialog)
         pet_layout.addWidget(btn_reg_owner, 1, 0)
 
+        btn_clear_owner = QPushButton("🗑️ 주인 얼굴 삭제")
+        btn_clear_owner.clicked.connect(self.clear_owner_data)
+        pet_layout.addWidget(btn_clear_owner, 1, 1)
+
         btn_play_rps = QPushButton("✌️✊🖐️ 가위바위보 대결")
         btn_play_rps.setStyleSheet("background-color: #d97706; color: white; font-weight: bold;")
         btn_play_rps.clicked.connect(self.start_rps_game)
-        pet_layout.addWidget(btn_play_rps, 1, 1)
+        pet_layout.addWidget(btn_play_rps, 2, 0, 1, 2)
 
         left_panel.addWidget(pet_group)
 
@@ -1450,7 +1527,7 @@ class StarCraftFMSWindow(QMainWindow):
     def start_video_threads(self):
         for scv in self.agents:
             ns = scv.robot_ns
-            th = VideoStreamThread(ns, self.cam_urls[ns], self.yolo_model)
+            th = VideoStreamThread(scv, self.cam_urls[ns], self.yolo_model)
             th.frame_signal.connect(self.update_cam_frame)
             th.enemy_detected_signal.connect(self.fms.report_enemy_sighting)
             th.owner_detected_signal.connect(self.on_owner_detected)        
@@ -1463,8 +1540,9 @@ class StarCraftFMSWindow(QMainWindow):
             self.cam_labels[robot_ns].setPixmap(QPixmap.fromImage(qimg).scaled(
                 self.cam_labels[robot_ns].size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
+                Qt.TransformationMode.FastTransformation
             ))
+
 
     def on_timer_tick(self):
         if not self.isVisible(): 
@@ -1489,12 +1567,17 @@ class StarCraftFMSWindow(QMainWindow):
                 f"상태: {scv.state} | 교통: {scv.traffic_status}\n"
                 f"좌표: ({scv.x:.2f}, {scv.y:.2f}) | 적재량: {scv.carrying_mineral}"
             )
-            if scv in self.minimap.selected_scvs:
-                self.cam_labels[ns].parentWidget().setStyleSheet(
-                    "QGroupBox { border: 2px solid #00ff00; border-radius: 5px; margin-top: 6px; font-weight: bold; color: #00ff00; }"
-                )
-            else:
-                self.cam_labels[ns].parentWidget().setStyleSheet("")
+            is_sel = (scv in self.minimap.selected_scvs)
+            box_widget = self.cam_labels[ns].parentWidget()
+            if getattr(box_widget, '_was_selected', None) != is_sel:
+                box_widget._was_selected = is_sel
+                if is_sel:
+                    box_widget.setStyleSheet(
+                        "QGroupBox { border: 2px solid #00ff00; border-radius: 5px; margin-top: 6px; font-weight: bold; color: #00ff00; }"
+                    )
+                else:
+                    box_widget.setStyleSheet("")
+
 
     def select_control_group(self, group_num):
         members = [
@@ -1586,15 +1669,26 @@ class StarCraftFMSWindow(QMainWindow):
 
     def register_owner_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "주인 얼굴 사진 선택", "", "Images (*.png *.jpg *.jpeg)"
+            self,
+            "주인 얼굴 사진 선택",
+            "",
+            "Images (*.png *.jpg *.jpeg)",
+            options=QFileDialog.Option.DontUseNativeDialog
         )
         if not file_path:
             return
+
         ok = any(th.set_owner_image(file_path) for th in self.cam_threads)
         if ok:
             self.append_log("✅ [주인 등록 완료] 펫 모드 SCV가 주인을 알아봅니다!")
         else:
             self.append_log("❌ [주인 등록 실패] 사진에서 정면 얼굴을 찾지 못했습니다.")
+
+    def clear_owner_data(self):
+        for th in self.cam_threads:
+            th.clear_owner_image()
+        self.append_log("🗑️ [주인 데이터 삭제] 등록된 주인 얼굴 정보가 초기화되었습니다.")
+
 
     def on_owner_detected(self, robot_ns):
         scv = next((a for a in self.agents if a.robot_ns == robot_ns), None)

@@ -41,7 +41,7 @@ class PiReceiverNode(Node):
         self.cam_dir = '/home/pinky/camera_stream'
         self.cam_script = 'app.py'
         #self.map_path = '/home/pinky/pinky_map1.yaml'
-        self.map_path = '/home/pinky/project_map1.yaml'
+        self.map_path = '/home/pinky/project_map2.yaml'
 
         # 토픽 이름 앞의 '/'를 제거하여 네임스페이스가 자동 적용되도록 설정 (예: /scv_1/nav_cmd)
         self.lcd_sub = self.create_subscription(String, 'lcd_cmd', self.lcd_callback, 10)
@@ -272,11 +272,13 @@ class PiReceiverNode(Node):
     def stop_lcd(self):
         if self.lcd_process is not None and self.lcd_process.poll() is None:
             try:
-                os.killpg(os.getpgid(self.lcd_process.pid), signal.SIGTERM)
+                os.killpg(os.getpgid(self.lcd_process.pid), signal.SIGKILL)
+                self.lcd_process.wait(timeout=1.0)
                 self.lcd_process = None
                 self.get_logger().info(f'[{self.robot_ns}] scv_play.py LCD 종료됨!')
             except Exception as e:
                 self.get_logger().error(f'LCD 종료 실패: {e}')
+
 
     # --- Bringup + LED Server 제어 로직 (네임스페이스 격리) ---
     def bringup_callback(self, msg):
@@ -343,7 +345,9 @@ class PiReceiverNode(Node):
             try:
                 cmd_nav = (
                     f'ros2 launch pinky_navigation bringup_launch.xml '
+                    f'use_namespace:=True '
                     f'namespace:={self.robot_ns} '
+                     f'use_composition:=False '
                     f'map:={self.map_path}'
                 )
 
@@ -374,7 +378,8 @@ class PiReceiverNode(Node):
     def stop_pet_lcd(self):
         if self.pet_lcd_process is not None and self.pet_lcd_process.poll() is None:
             try:
-                os.killpg(os.getpgid(self.pet_lcd_process.pid), signal.SIGTERM)
+                os.killpg(os.getpgid(self.pet_lcd_process.pid), signal.SIGKILL)
+                self.pet_lcd_process.wait(timeout=1.0)
                 self.pet_lcd_process = None
             except Exception:
                 pass
@@ -382,7 +387,8 @@ class PiReceiverNode(Node):
     def pet_callback(self, msg):
         cmd = msg.data.strip()
         if cmd == 'pet_on':
-            self.stop_lcd()  # 기존 scv_play.py 종료
+            self.stop_lcd()  # 기존 scv_play.py 즉시 종료
+            time.sleep(0.2)  # SPI/GPIO 하드웨어 해제 대기
             if self.pet_lcd_process is None or self.pet_lcd_process.poll() is not None:
                 env = os.environ.copy()
                 env['ROBOT_NS'] = self.robot_ns  # 현재 로봇 네임스페이스 명시적 전달
@@ -394,11 +400,12 @@ class PiReceiverNode(Node):
                 )
             self.get_logger().info(f'[{self.robot_ns}] 🐶 펫 모드 ON (전용 LCD 실행)')
 
-
         elif cmd == 'pet_off':
-            self.stop_pet_lcd()
-            self.start_lcd()  # 기존 scv_play.py 복귀
+            self.stop_pet_lcd()  # 기존 pet_lcd.py 즉시 종료
+            time.sleep(0.2)      # SPI/GPIO 하드웨어 해제 대기
+            self.start_lcd()     # 기존 scv_play.py 복귀
             self.get_logger().info(f'[{self.robot_ns}] 🤖 펫 모드 OFF (FMS 복귀)')
+
 
         elif cmd == 'owner_found':
             threading.Thread(target=self.react_happy_wag, args=(2, [523, 659, 784]), daemon=True).start()
