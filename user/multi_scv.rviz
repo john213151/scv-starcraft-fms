@@ -11,7 +11,7 @@ Visualization Manager:
       Color Scheme: map
       Draw Behind: true
       Enabled: true
-      Name: Map (SCV_1)
+      Name: Map (Global)
       Topic:
         Depth: 1
         Durability Policy: Transient Local
@@ -20,6 +20,8 @@ Visualization Manager:
         Value: /scv_1/map
       Use Timestamp: false
       Value: true
+
+    # --- SCV 1호기 (초록) ---
     - Alpha: 1
       Class: rviz_default_plugins/RobotModel
       Collision Enabled: false
@@ -30,7 +32,7 @@ Visualization Manager:
         Durability Policy: Transient Local
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /scv_1/robot_description
+        Value: /scv_1/robot_description_rviz
       Enabled: true
       Links:
         All Links Enabled: true
@@ -39,20 +41,8 @@ Visualization Manager:
       Update Interval: 0
       Value: true
       Visual Enabled: true
-    - Class: rviz_default_plugins/TF
-      Enabled: true
-      Frame Timeout: 15
-      Frames:
-        All Enabled: true
-      Marker Scale: 0.3
-      Name: TF (SCV_1)
-      Show Arrows: false
-      Show Axes: true
-      Show Names: false
-      Update Interval: 0
-      Value: true
     - Class: rviz_default_plugins/LaserScan
-      Color: 0; 255; 100
+      Color: 50; 255; 100
       Color Transformer: FlatColor
       Enabled: true
       Name: Scan (SCV_1)
@@ -63,16 +53,13 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /scv_1/scan
+        Value: /scv_1/scan_rviz
       Value: true
     - Alpha: 1
       Buffer Length: 1
       Class: rviz_default_plugins/Path
-      Color: 0; 255; 0
+      Color: 50; 255; 100
       Enabled: true
-      Head Diameter: 0.1
-      Head Length: 0.1
-      Length: 0.3
       Line Style: Lines
       Line Width: 0.03
       Name: Path (SCV_1)
@@ -81,9 +68,6 @@ Visualization Manager:
         Y: 0
         Z: 0.02
       Pose Style: None
-      Radius: 0.03
-      Shaft Diameter: 0.05
-      Shaft Length: 0.1
       Topic:
         Depth: 5
         Durability Policy: Volatile
@@ -91,13 +75,54 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /scv_1/plan
       Value: true
+
+    # --- SCV 2호기 (노랑) ---
     - Alpha: 1
+      Class: rviz_default_plugins/RobotModel
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /scv_2/robot_description_rviz
+      Enabled: true
+      Links:
+        All Links Enabled: true
+      Name: RobotModel (SCV_2)
+      TF Prefix: ""
+      Update Interval: 0
+      Value: true
+      Visual Enabled: true
+    - Class: rviz_default_plugins/LaserScan
+      Color: 255; 210; 50
+      Color Transformer: FlatColor
+      Enabled: true
+      Name: Scan (SCV_2)
+      Size (m): 0.03
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /scv_2/scan_rviz
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
       Class: rviz_default_plugins/Path
       Color: 255; 210; 50
       Enabled: true
       Line Style: Lines
       Line Width: 0.03
       Name: Path (SCV_2)
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.02
+      Pose Style: None
       Topic:
         Depth: 5
         Durability Policy: Volatile
@@ -105,13 +130,54 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /scv_2/plan
       Value: true
+
+    # --- SCV 3호기 (분홍) ---
     - Alpha: 1
+      Class: rviz_default_plugins/RobotModel
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+      Description Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /scv_3/robot_description_rviz
+      Enabled: true
+      Links:
+        All Links Enabled: true
+      Name: RobotModel (SCV_3)
+      TF Prefix: ""
+      Update Interval: 0
+      Value: true
+      Visual Enabled: true
+    - Class: rviz_default_plugins/LaserScan
+      Color: 255; 110; 200
+      Color Transformer: FlatColor
+      Enabled: true
+      Name: Scan (SCV_3)
+      Size (m): 0.03
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /scv_3/scan_rviz
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
       Class: rviz_default_plugins/Path
       Color: 255; 110; 200
       Enabled: true
       Line Style: Lines
       Line Width: 0.03
       Name: Path (SCV_3)
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0.02
+      Pose Style: None
       Topic:
         Depth: 5
         Durability Policy: Volatile
@@ -119,6 +185,21 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /scv_3/plan
       Value: true
+
+    # --- 전체 TF 트리 ---
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+      Marker Scale: 0.25
+      Name: TF (All SCVs)
+      Show Arrows: false
+      Show Axes: true
+      Show Names: false
+      Update Interval: 0
+      Value: true
+
   Enabled: true
   Global Options:
     Background Color: 30; 35; 42

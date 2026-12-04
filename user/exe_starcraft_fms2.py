@@ -8,6 +8,11 @@ import subprocess
 import yaml
 import threading
 import random
+import copy
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from sensor_msgs.msg import LaserScan
+from tf2_msgs.msg import TFMessage
+
 import urllib.request
 import numpy as np
 import cv2
@@ -367,6 +372,48 @@ class SCVAgentNode(Node):
         )
         self.nav_client = ActionClient(self, NavigateToPose, nav_action)
         self.initialpose_pub = self.create_publisher(PoseWithCovarianceStamped, init_topic, 10)
+
+                # [추가] 단일 RViz2 화면에서 SCV 1~3호기 동시 시각화를 위한 다중 브릿지
+        static_qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.global_tf_pub = self.create_publisher(TFMessage, '/tf', 10)
+        self.global_tf_static_pub = self.create_publisher(TFMessage, '/tf_static', static_qos)
+        self.rviz_scan_pub = self.create_publisher(LaserScan, f'/{self.robot_ns}/scan_rviz', 10)
+        self.rviz_desc_pub = self.create_publisher(String, f'/{self.robot_ns}/robot_description_rviz', static_qos)
+
+        self.create_subscription(TFMessage, 'tf', lambda m: self._relay_tf(m, self.global_tf_pub), 10)
+        self.create_subscription(TFMessage, 'tf_static', lambda m: self._relay_tf(m, self.global_tf_static_pub), static_qos)
+        self.create_subscription(LaserScan, 'scan', self._relay_scan, 10)
+        self.create_subscription(String, 'robot_description', self._relay_urdf, static_qos)
+
+    def _relay_tf(self, msg, pub):
+        out = TFMessage()
+        for t in msg.transforms:
+            nt = copy.deepcopy(t)
+            p = nt.header.frame_id.lstrip('/')
+            c = nt.child_frame_id.lstrip('/')
+            if p and p != 'map' and not p.startswith(f"{self.robot_ns}/"):
+                nt.header.frame_id = f"{self.robot_ns}/{p}"
+            if c and c != 'map' and not c.startswith(f"{self.robot_ns}/"):
+                nt.child_frame_id = f"{self.robot_ns}/{c}"
+            out.transforms.append(nt)
+        pub.publish(out)
+
+    def _relay_scan(self, msg):
+        ns_scan = copy.deepcopy(msg)
+        fid = ns_scan.header.frame_id.lstrip('/')
+        if fid and not fid.startswith(f"{self.robot_ns}/"):
+            ns_scan.header.frame_id = f"{self.robot_ns}/{fid}"
+        self.rviz_scan_pub.publish(ns_scan)
+
+    def _relay_urdf(self, msg):
+        urdf = msg.data
+        for tag in ['link name="', 'parent link="', 'child link="']:
+            urdf = urdf.replace(tag, f'{tag}{self.robot_ns}/')
+        out = String()
+        out.data = urdf
+        self.rviz_desc_pub.publish(out)
+
+
 
 
 
@@ -1127,7 +1174,7 @@ class StarCraftFMSWindow(QMainWindow):
 
         # 라즈베리파이 3대 카메라 스트림 URL 설정 (실제 고정 IP에 맞게 수정)
         self.cam_urls = {
-            'scv_1': 'http://192.168.14.80:5000/video_feed',
+            'scv_1': 'http://192.168.15.218:5000/video_feed',
             'scv_2': 'http://192.168.14.82:5000/video_feed',
             'scv_3': 'http://192.168.14.83:5000/video_feed',
         }
