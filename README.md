@@ -1,8 +1,18 @@
 # scv-starcraft-fms
 
+"pet mode add"
+
+<img width="1382" height="1018" alt="pet_mode_i_am_winner" src="https://github.com/user-attachments/assets/4abb4c43-2c85-4a3b-a12a-cceb3ccda32f" />
+
+
 
 https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 
+
+<img width="3024" height="4032" alt="IMG_1933" src="https://github.com/user-attachments/assets/e5f01ac6-ba28-4f04-b8b1-7221bd9f789b" />
+<img width="3024" height="4032" alt="IMG_1931" src="https://github.com/user-attachments/assets/65b32973-d794-44d1-9c0b-3ddb4d2c0d86" />
+<img width="3024" height="4032" alt="IMG_1932" src="https://github.com/user-attachments/assets/6bd5920e-0eaf-49ec-9eeb-d697ecd19577" />
+<img width="3024" height="4032" alt="IMG_1934" src="https://github.com/user-attachments/assets/a919860d-e34a-4b91-be69-f967ca46030b" />
 
 
 
@@ -30,55 +40,114 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 
 ```text
 .
-├── pi/
-│   ├── must_add_in_pi/
-│   │   ├── origin_file/
-│   │   │   ├── bringup_launch.xml
-│   │   │   ├── bringup_robot.launch.xml
-│   │   │   └── nav2_params.yaml
-│   │   └── revision_file/
-│   │       ├── bringup_launch.xml
-│   │       ├── bringup_robot.launch.xml
-│   │       └── nav2_params.yaml
-│   └── pi_receiver_starcraft.py
-├── user/
-│   ├── exe.py
-│   ├── exe2.py
-│   ├── exe3.py
-│   ├── exe4.py
-│   ├── exe5.py
-│   ├── exe6.py
-│   ├── exe7.py
-│   ├── exe8.py
-│   ├── exe9.py
-│   ├── exe_starcraft_fms.py
-│   ├── flask_clien.py
-│   ├── multi_scv.rviz
-│   ├── my_map.pgm
-│   ├── my_map.yaml
-│   ├── pinky_911_led.py
-│   ├── pinky_911_led2.py
-│   ├── pinky_buzzer.ipynb
-│   ├── pinky_controll.ipynb
-│   ├── pinky_map1.pgm
-│   ├── pinky_map1.yaml
-│   ├── pinky_tsm.py
-│   ├── play_gif.py
-│   ├── police_map.pgm
-│   ├── police_map.yaml
-│   ├── police_map3.pgm
-│   ├── police_map3.yaml
-│   ├── police_map4.pgm
-│   ├── police_map4.yaml
-│   ├── police_map5.pgm
-│   ├── police_map5.yaml
-│   ├── project_map1.pgm
-│   ├── project_map1.yaml
-│   ├── pyinky_jupyter.ipynb
-│   ├── scv_fms.rviz
-│   ├── use_sim_time:=true
-│   └── yolov8n.pt
-└── README.md
+└── scv-starcraft-fms
+    ├── pi
+    │   ├── camera_stream
+    │   │   ├── app.py
+    │   │   └── templates
+    │   │       └── index.html
+    │   ├── must_add_in_pi
+    │   │   ├── origin_file
+    │   │   │   ├── bringup_launch.xml
+    │   │   │   ├── bringup_robot.launch.xml
+    │   │   │   └── nav2_params.yaml
+    │   │   └── revision_file
+    │   │       ├── bringup_launch.xml
+    │   │       ├── bringup_robot.launch.xml
+    │   │       └── nav2_params.yaml
+    │   ├── nav2_params.yaml
+    │   ├── pinky_buzzer.ipynb
+    │   ├── pinky_lcd
+    │   │   ├── example
+    │   │   │   ├── busted-police.gif
+    │   │   │   ├── cat-cat-dance.gif
+    │   │   │   ├── catpopo.gif
+    │   │   │   ├── catpopo.py
+    │   │   │   ├── cops-police.gif
+    │   │   │   ├── example.gif
+    │   │   │   ├── example.jpg
+    │   │   │   ├── MaruBuri-Bold.ttf
+    │   │   │   ├── onthemove-driving-working-cat.gif
+    │   │   │   ├── orange-cat-cat-hitting-cat.gif
+    │   │   │   ├── pet_images
+    │   │   │   │   ├── countdown.png
+    │   │   │   │   ├── draw.png
+    │   │   │   │   ├── idle.png
+    │   │   │   │   ├── lose.png
+    │   │   │   │   ├── paper.png
+    │   │   │   │   ├── rock.png
+    │   │   │   │   ├── scissors.png
+    │   │   │   │   └── win.png
+    │   │   │   ├── pet_lcd.py
+    │   │   │   ├── play_cam.py
+    │   │   │   ├── play_gif.py
+    │   │   │   ├── shocked-shocked-cat.gif
+    │   │   │   ├── show_img.py
+    │   │   │   ├── show_text_font.py
+    │   │   │   ├── show_text_input.py
+    │   │   │   └── show_text.py
+    │   │   └── lcd_test.py
+    │   ├── pinky_map1.pgm
+    │   ├── pinky_map1.yaml
+    │   ├── pi_receiver2.py
+    │   ├── pi_receiver3.py
+    │   ├── pi_receiver.py
+    │   ├── pi_receiver_starcraft.py
+    │   ├── pi_receiver_starcraft.txt
+    │   ├── police_map3.pgm
+    │   ├── police_map3.yaml
+    │   ├── police_map4.pgm
+    │   ├── police_map4.yaml
+    │   ├── police_map.pgm
+    │   ├── police_map.yaml
+    │   ├── pyinky_jupyter.ipynb
+    │   ├── scv_play.py
+    │   └── scv-starcraft.gif
+    ├── README.md
+    └── user
+        ├── exe2.py
+        ├── exe3.py
+        ├── exe4.py
+        ├── exe5.py
+        ├── exe6.py
+        ├── exe7.py
+        ├── exe8.py
+        ├── exe9.py
+        ├── exe.py
+        ├── exe_starcraft_fms2.py
+        ├── exe_starcraft_fms.py
+        ├── flask_clien.py
+        ├── multi_scv.rviz
+        ├── my_map.pgm
+        ├── my_map.yaml
+        ├── pet_mode_description.txt
+        ├── pinky_911_led2.py
+        ├── pinky_911_led.py
+        ├── pinky_buzzer.ipynb
+        ├── pinky_controll.ipynb
+        ├── pinky_map1.pgm
+        ├── pinky_map1.yaml
+        ├── pinky_tsm.py
+        ├── play_gif.py
+        ├── police_map3.pgm
+        ├── police_map3.yaml
+        ├── police_map4.pgm
+        ├── police_map4.yaml
+        ├── police_map5.pgm
+        ├── police_map5.yaml
+        ├── police_map.pgm
+        ├── police_map.yaml
+        ├── project_map1.pgm
+        ├── project_map1.yaml
+        ├── project_map2.pgm
+        ├── project_map2.yaml
+        ├── pyinky_jupyter.ipynb
+        ├── scv_fms.rviz
+        ├── use_sim_time:=true
+        └── yolov8n.pt
+
+12 directories, 94 files
+
 ```
 
 
