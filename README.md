@@ -149,6 +149,7 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 12 directories, 94 files
 
 ```
+<img width="1772" height="999" alt="starcraft_fms_good_work" src="https://github.com/user-attachments/assets/148960b3-75f0-4da1-a1cd-03e0f59d90e9" />
 
 
 
