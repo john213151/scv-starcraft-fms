@@ -151,6 +151,7 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 ```
 <img width="1772" height="999" alt="starcraft_fms_good_work" src="https://github.com/user-attachments/assets/148960b3-75f0-4da1-a1cd-03e0f59d90e9" />
 
+<img width="1772" height="999" alt="starcraft_good_work2" src="https://github.com/user-attachments/assets/6b8533dc-cef1-446b-837d-1f221a776ce2" />
 
 
 pi에 ssh@pinky192.168.xx.xx로 입력 후 (xx.xx는 기기마다 다름)
