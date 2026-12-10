@@ -171,6 +171,10 @@ class VideoStreamThread(QThread):
             max_num_hands=1, model_complexity=0, min_detection_confidence=0.7
         )
         self.rps_listening = False
+        self.current_hand_text = ""
+        self.mp_drawing = mp.solutions.drawing_utils
+        self.mp_hands_connections = mp.solutions.hands.HAND_CONNECTIONS
+        self.cached_hand_landmarks = None
 
         # [추가] 일반 모드 AI 추론 최적화용 변수
         self.vision_frame_count = 0
@@ -362,28 +366,58 @@ class VideoStreamThread(QThread):
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 215, 0), 2)
 
         
-        # 2) 가위바위보 손 모양 판별 (가위바위보 버튼을 눌렀을 때만 실행)
-        if self.rps_listening:
+        
+        
+        # 2) 가위바위보 손 모양 실시간 판별 (펫 모드 중 2프레임마다 상시 동작)
+        if self.pet_frame_count % 2 == 0:
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             res = self.mp_hands.process(rgb)
 
             if res.multi_hand_landmarks:
                 lms = res.multi_hand_landmarks[0]
+                self.cached_hand_landmarks = lms  # [추가] 뼈대 좌표 저장
+
                 tips = [8, 12, 16, 20]
                 open_cnt = sum(1 for t in tips if lms.landmark[t].y < lms.landmark[t - 2].y)
-                hand_str = None
+
                 if open_cnt == 0:
+                    self.current_hand_text = "ROCK (BAWI)"
                     hand_str = "ROCK"
                 elif open_cnt == 2:
+                    self.current_hand_text = "SCISSORS (GAWI)"
                     hand_str = "SCISSORS"
                 elif open_cnt >= 4:
+                    self.current_hand_text = "PAPER (BO)"
                     hand_str = "PAPER"
+                else:
+                    self.current_hand_text = "DETECTING..."
+                    hand_str = None
 
-                if hand_str:
-                    cv2.putText(frame, f"HAND: {hand_str}", (10, 50),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+                # 가위바위보 버튼을 눌러 판정 대기 중일 때만 승패 시그널 전송
+                if self.rps_listening and hand_str:
                     self.rps_listening = False
                     self.rps_hand_signal.emit(self.robot_ns, hand_str)
+            else:
+                self.current_hand_text = ""
+                self.cached_hand_landmarks = None  # [추가] 손이 사라지면 좌표 초기화
+
+        # [추가] 저장된 손 관절 좌표가 있으면 매 프레임마다 뼈대(점+선) 그리기
+        if self.cached_hand_landmarks is not None:
+            self.mp_drawing.draw_landmarks(
+                frame,
+                self.cached_hand_landmarks,
+                self.mp_hands_connections,
+                self.mp_drawing.DrawingSpec(color=(0, 255, 0), thickness=2, circle_radius=3),
+                self.mp_drawing.DrawingSpec(color=(0, 220, 255), thickness=2)
+            )
+
+        # 실시간 인식 텍스트를 카메라 화면 좌측 하단에 검은 배경 박스와 함께 계속 표시
+        if self.current_hand_text:
+            h = frame.shape[0]
+            cv2.rectangle(frame, (8, h - 42), (265, h - 10), (0, 0, 0), -1)
+            cv2.putText(frame, f"HAND: {self.current_hand_text}", (14, h - 18),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+
 
         cv2.putText(frame, f"[{self.robot_ns.upper()} - PET]", (8, 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 180, 255), 2)
@@ -1667,6 +1701,9 @@ class StarCraftFMSWindow(QMainWindow):
             for th in self.cam_threads:
                 if th.robot_ns == scv.robot_ns:
                     th.is_pet_mode = enable
+                    if not enable:
+                        th.current_hand_text = ""
+                        th.cached_hand_landmarks = None
         names = ", ".join([s.robot_ns.upper() for s in targets])
         self.append_log(f"🐶 [펫 모드 {'ON' if enable else 'OFF'}] 대상: {names}")
 
@@ -1780,6 +1817,8 @@ class StarCraftFMSWindow(QMainWindow):
             if th.robot_ns == robot_ns:
                 th.is_pet_mode = False
                 th.rps_listening = False
+                th.current_hand_text = ""
+                th.cached_hand_landmarks = None
 
         self.append_log(f"💤 [{robot_ns.upper()}] 가위바위보 후 15초 무반응 -> IDLE 상태 복귀")
 
