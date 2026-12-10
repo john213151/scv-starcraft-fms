@@ -1257,6 +1257,7 @@ class StarCraftFMSWindow(QMainWindow):
         self.hp_bars = {}
         self.cam_threads = []
         self.rviz_proc = None
+        self.pet_idle_timers = {}
 
         self.init_ui()
         self.start_video_threads()
@@ -1656,6 +1657,8 @@ class StarCraftFMSWindow(QMainWindow):
             self.append_log("⚠️ [펫 모드] 먼저 미니맵에서 SCV를 선택해주세요.")
             return
         for scv in targets:
+            if scv.robot_ns in self.pet_idle_timers and self.pet_idle_timers[scv.robot_ns]:
+                self.pet_idle_timers[scv.robot_ns].stop()
             scv.cancel_nav_goal()
             scv.state = "PET_MODE" if enable else "IDLE"
             msg = String()
@@ -1704,6 +1707,8 @@ class StarCraftFMSWindow(QMainWindow):
             self.append_log("⚠️ [가위바위보] 펫 모드가 켜진 SCV를 선택해주세요.")
             return
         target = pet_scvs[0]
+        if target.robot_ns in self.pet_idle_timers and self.pet_idle_timers[target.robot_ns]:
+            self.pet_idle_timers[target.robot_ns].stop()
         self.append_log(f"🎮 [{target.robot_ns.upper()}] 가위바위보! 2초 뒤 카메라에 손을 보여주세요!")
         
         lcd_msg = String()
@@ -1736,7 +1741,7 @@ class StarCraftFMSWindow(QMainWindow):
             result, res_kr = "lose", "파이 패배 😢"
 
         self.append_log(f"🎲 [{robot_ns.upper()}] 사람({user_hand}) vs 파이({bot_hand}) -> {res_kr}")
-
+        
         def send_reaction():
             r_msg = String()
             r_msg.data = f"rps_{result}"
@@ -1745,7 +1750,40 @@ class StarCraftFMSWindow(QMainWindow):
             l_msg.data = result
             scv.pet_lcd_pub.publish(l_msg)
 
+            self._schedule_pet_idle_return(robot_ns, 15000)
+
         QTimer.singleShot(1200, send_reaction)
+
+    def _schedule_pet_idle_return(self, robot_ns, delay_ms=15000):
+        if robot_ns in self.pet_idle_timers and self.pet_idle_timers[robot_ns] is not None:
+            self.pet_idle_timers[robot_ns].stop()
+
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._auto_return_from_pet(robot_ns))
+        timer.start(delay_ms)
+        self.pet_idle_timers[robot_ns] = timer
+
+    def _auto_return_from_pet(self, robot_ns):
+        scv = next((a for a in self.agents if a.robot_ns == robot_ns), None)
+        if not scv or scv.state != "PET_MODE":
+            return
+
+        scv.cancel_nav_goal()
+        scv.state = "IDLE"
+
+        msg = String()
+        msg.data = 'pet_off'
+        scv.pet_cmd_pub.publish(msg)
+
+        for th in self.cam_threads:
+            if th.robot_ns == robot_ns:
+                th.is_pet_mode = False
+                th.rps_listening = False
+
+        self.append_log(f"💤 [{robot_ns.upper()}] 가위바위보 후 15초 무반응 -> IDLE 상태 복귀")
+
+
 
     def closeEvent(self, event):
         self.fms_timer.stop()
