@@ -1,9 +1,18 @@
 # scv-starcraft-fms
 
 "pet mode add"
+"rock paper scissor battle function add"
 
-<img width="1382" height="1018" alt="pet_mode_i_am_winner" src="https://github.com/user-attachments/assets/4abb4c43-2c85-4a3b-a12a-cceb3ccda32f" />
+<img width="1408" height="1052" alt="scv_rps_paper_detect" src="https://github.com/user-attachments/assets/9da7c27c-8b98-4bfb-bd3d-0a34e3aab017" />
+<img width="1408" height="1052" alt="scv_rps_scissor_detect" src="https://github.com/user-attachments/assets/018768c5-4257-40b8-b5bd-270464d172f2" />
+<img width="1408" height="1052" alt="scv_rps_rock_detect" src="https://github.com/user-attachments/assets/a1854475-2653-4b8e-8480-8ba18f6a63e7" />
 
+
+
+
+https://github.com/user-attachments/assets/bf324ba8-9c50-4edd-b49f-443518656ba9
+
+<img width="842" height="614" alt="starcraft_scv_terminal" src="https://github.com/user-attachments/assets/1a3f349f-72ce-41bc-b812-323ce5da5911" />
 
 
 https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
@@ -193,3 +202,8 @@ python3 exe_starcraft_fms.py
 <img width="1408" height="926" alt="scv_multi_fms_capture" src="https://github.com/user-attachments/assets/c1d0d8a0-655f-4616-a4de-444a8f13601f" />
 
 pi카메라로 실시간 yolo8로 동맹, 적군을 인식하고, 적군이면 추적해서  제압함.
+
+"enemy dectect"
+
+<img width="1408" height="1052" alt="starcraft_scv_enemy_detect" src="https://github.com/user-attachments/assets/b54fc56a-90c4-42a9-8882-64d67423747a" />
+
