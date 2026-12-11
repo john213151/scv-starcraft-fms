@@ -1281,7 +1281,7 @@ class StarCraftFMSWindow(QMainWindow):
 
         # 라즈베리파이 3대 카메라 스트림 URL 설정 (실제 고정 IP에 맞게 수정)
         self.cam_urls = {
-            'scv_1': 'http://192.168.15.218:5000/video_feed',
+            'scv_1': 'http://192.168.15.161:5000/video_feed',
             'scv_2': 'http://192.168.14.82:5000/video_feed',
             'scv_3': 'http://192.168.14.83:5000/video_feed',
         }
