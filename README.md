@@ -10,6 +10,10 @@
 
 
 
+https://github.com/user-attachments/assets/9a48e88c-8b57-4ea2-8e7d-7962d55693fc
+
+
+
 
 
 <img width="842" height="614" alt="starcraft_scv_terminal" src="https://github.com/user-attachments/assets/1a3f349f-72ce-41bc-b812-323ce5da5911" />
