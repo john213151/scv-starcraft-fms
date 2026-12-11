@@ -8,7 +8,7 @@
 <img width="1408" height="1052" alt="scv_rps_rock_detect" src="https://github.com/user-attachments/assets/a1854475-2653-4b8e-8480-8ba18f6a63e7" />
 
 
-
+"pet mode's r p s function video"
 
 https://github.com/user-attachments/assets/9a48e88c-8b57-4ea2-8e7d-7962d55693fc
 
@@ -210,4 +210,11 @@ pi카메라로 실시간 yolo8로 동맹, 적군을 인식하고, 적군이면 �
 "enemy dectect"
 
 <img width="1408" height="1052" alt="starcraft_scv_enemy_detect" src="https://github.com/user-attachments/assets/b54fc56a-90c4-42a9-8882-64d67423747a" />
+
+"health bar decrease"
+
+
+https://github.com/user-attachments/assets/2a2abc2b-ba54-4adc-993e-f5666897e6f6
+
+
 
