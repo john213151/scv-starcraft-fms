@@ -213,8 +213,12 @@ pi카메라로 실시간 yolo8로 동맹, 적군을 인식하고, 적군이면 �
 
 "health bar decrease"
 
-
 https://github.com/user-attachments/assets/2a2abc2b-ba54-4adc-993e-f5666897e6f6
+
+"SCV mining"
+
+
+https://github.com/user-attachments/assets/84141b71-0383-4440-ae76-f845fc7fdec0
 
 
 
