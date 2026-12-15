@@ -229,7 +229,11 @@ https://github.com/user-attachments/assets/2a2abc2b-ba54-4adc-993e-f5666897e6f6
 "SCV mining"
 
 
-https://github.com/user-attachments/assets/84141b71-0383-4440-ae76-f845fc7fdec0
+
+
+https://github.com/user-attachments/assets/b4f69f41-66b7-4981-929c-9922107650ff
+
+
 
 
 
