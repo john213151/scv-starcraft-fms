@@ -28,13 +28,15 @@ https://github.com/user-attachments/assets/538afc8a-7f48-4f1b-809c-077d4a05f398
 <img width="3024" height="4032" alt="IMG_1934" src="https://github.com/user-attachments/assets/a919860d-e34a-4b91-be69-f967ca46030b" />
 
 'scv2 terminal & scv2 enemy detect'
-<img width="1408" height="1052" alt="starcraft_scv2_enemy_detect" src="https://github.com/user-attachments/assets/a3e9f79e-d876-424d-849e-012a18ad057f" />
+<img width="1408" height="1052" alt="starcraft_scv2_enemy_detect" src="https://github.com/user-attachments/assets/0eab1dd4-c45c-49b7-803a-430de4f92ad3" />
 <img width="1408" height="1052" alt="starcraft_scv2" src="https://github.com/user-attachments/assets/bdd69816-c2b0-4ae8-9532-793ee5811619" />
 <img width="842" height="614" alt="scv2_terminal" src="https://github.com/user-attachments/assets/f3d75b13-0383-4799-a750-68b8b4a507f5" />
 
 'scv3 terminal & scv3 enemy detect'
-<img width="1408" height="1052" alt="starcraft_scv3_enemy_detect" src="https://github.com/user-attachments/assets/c3bb6aa6-4ba4-474a-a08f-620cea684aa2" />
-<img width="1408" height="1052" alt="starcraft_scv3_capture" src="https://github.com/user-attachments/assets/2933b323-eca6-4c49-89f2-c81e91f01764" />
+<img width="1408" height="1052" alt="starcraft_scv3_enemy_detect" src="https://github.com/user-attachments/assets/59faf54b-5729-41d4-b52c-0073d33356ea" />
+<img width="1408" height="1052" alt="starcfraft_scv3_capture" src="https://github.com/user-attachments/assets/5346b613-6341-4b2b-beec-ac7c14d8b54a" />
+
+
 <img width="1408" height="1052" alt="starcraft_scv3_rps" src="https://github.com/user-attachments/assets/6d4a9d85-ad82-4ca0-8e6f-5cb21d786712" />
 <img width="842" height="614" alt="scv3_terminal" src="https://github.com/user-attachments/assets/0facdfaf-ff12-4df2-9ee0-8ea27475fa68" />
 
