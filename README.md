@@ -240,8 +240,10 @@ https://github.com/user-attachments/assets/b4f69f41-66b7-4981-929c-9922107650ff
 
 ## License & Copyright
 Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.  
+
 All source code, hardware designs, and demonstration media in this repository are the intellectual property of the author. 
 Unauthorized reproduction or commercial use is strictly prohibited.
+
 *Note: The character "Jigglypuff (푸린)" displayed on the robot's LCD is a registered trademark and copyright of Nintendo / Creatures Inc. / GAME FREAK inc. Used strictly for non-commercial, personal portfolio purposes.*
 
 Contact: [fryders.warth@gmail.com]
