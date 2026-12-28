@@ -1,4 +1,4 @@
-# Copyright (c) 2026 김진욱. All rights reserved.
+# Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.
 import os
 import sys
 import math
