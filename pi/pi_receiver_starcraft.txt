@@ -1,3 +1,4 @@
+# Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.
 
 💡 실행 시 확인사항
 실물로봇에서 할일.

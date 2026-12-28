@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+# Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.
+
 import os
 import sys
 import math
