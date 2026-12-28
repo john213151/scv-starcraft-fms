@@ -1,5 +1,8 @@
 # scv-starcraft-fms
 
+
+Copyright (c) 2026 김진욱. All rights reserved.
+
 "pet mode add"
 "rock paper scissor battle function add"
 
