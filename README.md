@@ -247,7 +247,7 @@ Unauthorized reproduction or commercial use is strictly prohibited.
 *Note: External characters and visual assets displayed on the robot's LCD are the trademarks and copyrights of their respective owners—including "Jigglypuff (푸린)" (Nintendo / Creatures Inc. / GAME FREAK inc.) and "SCV" from StarCraft (Blizzard Entertainment, Inc.). 
 All third-party assets are used strictly for non-commercial, personal portfolio purposes.*
 
-Contact: fryders.warth [at] gmail [dat] com
+Contact: fryders.warth [at] gmail [dot] com
 
 
 
