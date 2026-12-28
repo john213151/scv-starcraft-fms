@@ -1,7 +1,6 @@
 # scv-starcraft-fms
 
 
-Copyright (c) 2026 김진욱. All rights reserved.
 
 "pet mode add"
 "rock paper scissor battle function add"
@@ -238,6 +237,13 @@ https://github.com/user-attachments/assets/2a2abc2b-ba54-4adc-993e-f5666897e6f6
 
 https://github.com/user-attachments/assets/b4f69f41-66b7-4981-929c-9922107650ff
 
+
+## License & Copyright
+Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.  
+All source code, hardware designs, and demonstration media in this repository are the intellectual property of the author. 
+Unauthorized reproduction or commercial use is strictly prohibited.
+
+Contact: [fryders.warth@gmail.com]
 
 
 
