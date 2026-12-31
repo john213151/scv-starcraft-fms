@@ -239,16 +239,4 @@ https://github.com/user-attachments/assets/b4f69f41-66b7-4981-929c-9922107650ff
 
 
 ## License & Copyright
-Copyright © 2026 김진욱 (Jinuk Kim). All rights reserved.  
-
-All source code, hardware designs, and demonstration media in this repository are the intellectual property of the author. 
-Unauthorized reproduction or commercial use is strictly prohibited.
-
-*Note: External characters and visual assets displayed on the robot's LCD are the trademarks and copyrights of their respective owners—including "Jigglypuff (푸린)" (Nintendo / Creatures Inc. / GAME FREAK inc.) and "SCV" from StarCraft (Blizzard Entertainment, Inc.). 
-All third-party assets are used strictly for non-commercial, personal portfolio purposes.*
-
-Contact: fryders.warth [at] gmail [dot] com
-
-
-
-
+Copyright © 2026 john213151. All rights reserved.  
