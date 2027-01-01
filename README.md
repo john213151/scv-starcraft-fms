@@ -239,4 +239,5 @@ https://github.com/user-attachments/assets/b4f69f41-66b7-4981-929c-9922107650ff
 
 
 ## License & Copyright
-Copyright © 2026 john213151. All rights reserved.  
+Copyright © 2026 jinuk kim. All rights reserved.
+fryders[dot]warth[at]gmail[dot]com
